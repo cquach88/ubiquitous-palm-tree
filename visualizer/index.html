@@ -2094,7 +2094,8 @@ void main() {
       try {
         hydraCv.width = 640; hydraCv.height = 360;
         hydra = new window.Hydra({ canvas: hydraCv, makeGlobal: true, autoLoop: false, detectAudio: false, enableStreamCapture: false });
-        window.s0.init({ src: canvas, dynamic: true });
+        // s0 is a plain 2D canvas we copy the visualizer into each frame (see hydraFrame)
+        window.s0.init({ src: s0Canvas, dynamic: true });
         hydraSize();
         // the analog look, drawn over Hydra's own output with the same shader code
         hydraAnalog = hydra.regl({
@@ -2176,6 +2177,8 @@ void main() {
     if (bt.locked) window.bpm = Math.round(60 / bt.P);
     // a shader that fails to build only shows up as a warning during tick: catch it
     capFrame();
+    // the visualizer's picture for s0, only when the running code uses it
+    if (window.s0 && window.s0.dynamic) copyInto(s0Canvas, s0Ctx, canvas, 1280);
     var failed = null, warn = console.warn;
     if (hydraWatch > 0) console.warn = function () { failed = Array.prototype.join.call(arguments, ' '); };
     try { hydra.tick(Math.min(100, raw * 1000)); } catch (e) { failed = String(e.message || e); }
@@ -2186,7 +2189,8 @@ void main() {
       // copy this frame of Hydra into the visualizer; its surfaces use it on the next frame
       gl.activeTexture(gl.TEXTURE7);
       gl.bindTexture(gl.TEXTURE_2D, hydTex);
-      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, hydraCv); } catch (e) {}
+      copyInto(objCanvas, objCtx, hydraCv, 640);
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, objCanvas); } catch (e) {}
     }
     if (hydraWatch > 0) {
       console.warn = warn;
@@ -2199,6 +2203,18 @@ void main() {
   }
   /* Capture device: a composite-to-USB adapter (from hardware like a video scope) or any
      camera shows up as a webcam. Its picture becomes Hydra source s1. */
+  /* Pictures cross between the visualizer and Hydra through plain 2D canvases. Copying one
+     WebGL canvas (or a video) straight into another WebGL context comes out upside down on
+     some graphics backends (Windows Chrome on NVIDIA among them) and upright on others;
+     drawing into a 2D canvas first is exactly defined, so it is upright everywhere. */
+  var s0Canvas = document.createElement('canvas'), s0Ctx = s0Canvas.getContext('2d');
+  var objCanvas = document.createElement('canvas'), objCtx = objCanvas.getContext('2d');
+  s0Canvas.width = s0Canvas.height = objCanvas.width = objCanvas.height = 2;
+  function copyInto(dst, dctx, src, maxW) {
+    var k = Math.min(1, maxW / src.width), w = Math.max(2, Math.round(src.width * k)), h = Math.max(2, Math.round(src.height * k));
+    if (dst.width !== w || dst.height !== h) { dst.width = w; dst.height = h; }
+    dctx.drawImage(src, 0, 0, w, h);
+  }
   var capStream = null, capVideo = null, capCanvas = document.createElement('canvas'), capCtx = capCanvas.getContext('2d');
   capCanvas.width = 2; capCanvas.height = 2;
   function capFrame() {
