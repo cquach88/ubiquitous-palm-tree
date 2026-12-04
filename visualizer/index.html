@@ -234,6 +234,7 @@ button[hidden], .filebtn[hidden] { display: none; }
       <button id="hydraRun" type="button" title="Run (Ctrl+Enter)">Run</button>
       <button id="hydraWhere" type="button">Shows on: Screen</button>
       <button id="capBtn" type="button" title="Video from a capture adapter or camera, as s1">Capture device</button>
+      <button id="flipBtn" type="button" title="If presets that use the visualizer's picture appear upside down, flip it">Flip picture</button>
       <select id="capSel" hidden aria-label="Capture device"></select>
       <button id="hydraOff" type="button">Off</button>
       <button id="hydraClose" type="button" aria-label="Hide the code panel">Hide</button>
@@ -1090,6 +1091,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
+  var BUILD = '20';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines;',
     'float ahash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
@@ -2178,7 +2180,7 @@ void main() {
     // a shader that fails to build only shows up as a warning during tick: catch it
     capFrame();
     // the visualizer's picture for s0, only when the running code uses it
-    if (window.s0 && window.s0.dynamic) copyInto(s0Canvas, s0Ctx, canvas, 1280);
+    if (window.s0 && window.s0.dynamic) copyInto(s0Canvas, s0Ctx, canvas, 1280, s0Flip);
     var failed = null, warn = console.warn;
     if (hydraWatch > 0) console.warn = function () { failed = Array.prototype.join.call(arguments, ' '); };
     try { hydra.tick(Math.min(100, raw * 1000)); } catch (e) { failed = String(e.message || e); }
@@ -2210,11 +2212,15 @@ void main() {
   var s0Canvas = document.createElement('canvas'), s0Ctx = s0Canvas.getContext('2d');
   var objCanvas = document.createElement('canvas'), objCtx = objCanvas.getContext('2d');
   s0Canvas.width = s0Canvas.height = objCanvas.width = objCanvas.height = 2;
-  function copyInto(dst, dctx, src, maxW) {
+  function copyInto(dst, dctx, src, maxW, flip) {
     var k = Math.min(1, maxW / src.width), w = Math.max(2, Math.round(src.width * k)), h = Math.max(2, Math.round(src.height * k));
     if (dst.width !== w || dst.height !== h) { dst.width = w; dst.height = h; }
+    if (flip) dctx.setTransform(1, 0, 0, -1, 0, h); else dctx.setTransform(1, 0, 0, 1, 0, 0);
     dctx.drawImage(src, 0, 0, w, h);
   }
+  // a manual backup: if some machine still shows the picture upside down inside Hydra
+  var s0Flip = false;
+  try { s0Flip = localStorage.getItem('mirrorsea.s0flip') === 'on'; } catch (e) {}
   var capStream = null, capVideo = null, capCanvas = document.createElement('canvas'), capCtx = capCanvas.getContext('2d');
   capCanvas.width = 2; capCanvas.height = 2;
   function capFrame() {
@@ -2256,6 +2262,13 @@ void main() {
     });
   }
   $('capBtn').addEventListener('click', function () { startVideoCapture(null); });
+  function showFlip() { $('flipBtn').classList.toggle('on', s0Flip); $('flipBtn').textContent = s0Flip ? 'Picture flipped' : 'Flip picture'; }
+  showFlip();
+  $('flipBtn').addEventListener('click', function () {
+    s0Flip = !s0Flip;
+    try { localStorage.setItem('mirrorsea.s0flip', s0Flip ? 'on' : 'off'); } catch (e) {}
+    showFlip();
+  });
   $('capSel').addEventListener('change', function () { startVideoCapture(this.value); });
   $('hydraWhere').addEventListener('click', function () { setWhere(WHERE[(WHERE.indexOf(hydraWhere) + 1) % WHERE.length]); });
   setWhere(hydraWhere);
@@ -2365,7 +2378,8 @@ void main() {
     var pct = Math.round(100 * rw * rh / Math.max(1, sw * sh));
     var adv = gpuAdvice();
     var ua = navigator.userAgent, br = (ua.match(/(Edg|OPR|Firefox|Chrome|Version)\/[\d.]+/) || [''])[0].replace('Edg/', 'Edge ').replace('OPR/', 'Opera ').replace('Version/', 'Safari ').replace('/', ' ');
-    return 'Graphics: ' + gpuName + '\n' +
+    return 'Version: ' + BUILD + '\n' +
+      'Graphics: ' + gpuName + '\n' +
       'Frame rate: ' + (perf.fps ? Math.round(perf.fps) + ' fps' : 'measuring...') + '\n' +
       'Graphics card time: ' + (perf.gpu ? perf.gpu.toFixed(1) + ' ms per frame (aiming for under ' + perf.budget.toFixed(1) + ')' : (tq ? 'measuring...' : 'not reported by this browser')) + '\n' +
       'Stutters: ' + stutterTimes.length + ' in the last minute\n' +

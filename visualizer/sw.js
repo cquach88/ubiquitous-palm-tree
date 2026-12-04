@@ -1,6 +1,6 @@
-// Offline support for the installed app. Pages are fetched fresh when online
-// (so updates show up right away) and served from cache when offline.
-const CACHE = 'mirrorsea-v19';
+// Offline support for the installed app. Files are checked with the server on every load
+// (so updates show up right away) and served from this cache when offline.
+const CACHE = 'mirrorsea-v20';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-180.png', './logo.png', './head.jpg', './vendor/hydra/hydra-synth.js'];
 
 self.addEventListener('install', (e) => {
@@ -16,8 +16,16 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
+  // 'no-cache' checks with the server every time (a tiny "not modified" reply when nothing
+  // changed), so an update shows up on the next load instead of up to 10 minutes later
+  // (a navigation request cannot be copied with new options, so it is fetched by URL; redirects
+  // are handed back to the browser as they are, as it expects for page loads)
+  const sameOrigin = new URL(req.url).origin === self.location.origin;
+  const fresh = !sameOrigin ? fetch(req)
+    : req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', redirect: 'manual', credentials: 'same-origin' })
+    : fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' });
   e.respondWith(
-    fetch(req)
+    fresh
       .then((res) => {
         if (res.ok && (res.type === 'basic' || res.type === 'cors')) {
           const copy = res.clone();
