@@ -56,8 +56,8 @@ body.quiet .strip { -webkit-backdrop-filter: none; backdrop-filter: none; }
 #info { user-select: text; -webkit-user-select: text; }
 #infoCopy { float: right; min-height: 30px; padding: 0 10px; margin: 0 0 6px 10px; font: 500 12px var(--font-body); flex: none; }
 #hydraView { position: absolute; inset: 0; width: 100%; height: 100%; display: none; pointer-events: none; z-index: 1; }
-.plate, .strip { z-index: 2; }
-#info { z-index: 3; }
+.plate, .strip { z-index: 3; }                  /* the controls stay reachable above the Info box */
+#info { z-index: 2; max-height: 48vh; overflow: auto; }
 #hydraView.on { display: block; }
 #hydraPanel {
   position: absolute; z-index: 4;                  /* above the Info box where they overlap */
@@ -260,7 +260,7 @@ uniform sampler2D uSpec, uWave; // 64 band spectrum; waveform: 256 samples x 64 
 uniform float uHistRow;         // the newest row of the waveform history
 uniform vec3 uSkyTop, uSkyHor, uSunCol, uSun, uTerA, uTerB, uWater, uPilCol, uSphTint, uAur;
 uniform vec4 uA;                // terrain height, terrace, snow, cloud
-uniform vec4 uB;                // pillar gain, sphere size, checker, ripple
+uniform vec4 uB;                // (unused since the pillars were removed), sphere size, checker, ripple
 uniform vec4 uC;                // fog density, ribbon amount, stars, flash
 uniform sampler2D uLogo, uLogoGlow; // emblem: crisp pixel mask, and a soft blurred copy for the glow
 uniform vec4 uLogoA;            // mode (0 off, 1 sky, 2 front), glitch, color split (cells), brightness
@@ -268,7 +268,7 @@ uniform vec4 uLogoB;            // texture size in texels (w, h), front scale (t
 uniform sampler2D uLogoSdf;     // signed distance to the emblem's outline, for the glass look
 uniform sampler2D uHead;        // the glass head artwork (black = empty)
 uniform vec4 uGlass;            // style (0 pixel, 1 glass), tube width (texels), dispersion, edge-line brightness
-uniform vec4 uD;                // glass spheres, glass pillars, prism ribbon, glass head backdrop (per scene)
+uniform vec4 uD;                // glass spheres, (unused), prism ribbon, glass head backdrop (per scene)
 uniform vec4 uOrbC;             // the 3D C: amount (0 = off), height, distance ahead of the camera, turn (radians)
 uniform vec4 uOrbC2;            // its edge radius, half-thickness, glass amount (1 = the clear glass pane variant)
 uniform sampler2D uHyd;         // Hydra's latest frame, for painting onto surfaces
@@ -276,9 +276,6 @@ uniform float uHydAmt;          // how strongly it is painted (0 = off)
 
 const float FAR = 150.0;
 const float SL = 28.0;
-const float PS = 2.4;
-const float PX = 4.2;
-const float PRANGE = 58.0;
 
 float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 float hash2(vec2 p) {
@@ -406,7 +403,7 @@ vec3 hazeCol(vec3 rd) {
   return uSkyHor + uSunCol * pow(sd, 10.0) * 0.35;
 }
 
-// Sky without the emblem or the glass head: used for reflections on spheres and pillars,
+// Sky without the emblem or the glass head: used for reflections on the orbs and the C,
 // which keeps the shader small (sky() is inlined at every call site).
 vec3 skyBase(vec3 rd) {
   float y = max(rd.y, 0.0);
@@ -507,28 +504,6 @@ float sdSpheres(vec3 p) {
   return length(p - s.xyz) - s.w;
 }
 
-float pillarLevel(float cz) {
-  float u = (cz - uCamZ) / PRANGE;
-  return (u > 0.0 && u < 1.0) ? texture2D(uSpec, vec2(u, 0.5)).r : 0.0;
-}
-float sdPillars(vec3 p) {
-  if (uB.x < 0.01) return 1e5;
-  float ax = abs(p.x) - PX;
-  if (abs(ax) > 1.6) return abs(ax) - 0.6;
-  // only this pillar and the neighbor on the near side can be closest; the far neighbor
-  // is at least its z separation away, which bounds the step so nothing is skipped
-  float ci = floor(p.z / PS);
-  float side = fract(p.z / PS) < 0.5 ? -1.0 : 1.0;
-  float d = abs(p.z - (ci - side + 0.5) * PS) - 0.5;
-  for (int k = 0; k < 2; k++) {
-    float cz = (ci + side * float(k) + 0.5) * PS;
-    float h = 0.25 + pillarLevel(cz) * uB.x;
-    vec3 b = abs(vec3(ax, p.y - h * 0.5, p.z - cz)) - vec3(0.5, h * 0.5, 0.5);
-    d = min(d, length(max(b, 0.0)) + min(max(b.x, max(b.y, b.z)), 0.0));
-  }
-  return d;
-}
-
 // The 3D C: the emblem inflated into a rounded, domed solid (every stroke curves like the
 // orbs do, so it catches sky above and water below), floating ahead of the camera.
 const float OCH = 8.0;                              // its height in world units
@@ -575,8 +550,6 @@ float map(vec3 p, out float m) {
   m = 1.0;
   float ds = sdSpheres(p);
   if (ds < d) { d = ds; m = 2.0; }
-  float dp = sdPillars(p);
-  if (dp < d) { d = dp; m = 3.0; }
   float dc = sdOrbC(p);
   if (dc < d) { d = dc; m = 4.0; }
   return d;
@@ -621,7 +594,7 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     float fill = max(dot(n, normalize(vec3(-uSun.x, 0.5, -uSun.z))), 0.0);
     return base * (uSunCol * dif * 1.9 + amb * (0.6 + 0.4 * n.y) + uSkyHor * fill * 0.45);
   }
-  if (m < 2.5 || m > 3.5) {
+  {
     // the orbs, and the 3D C, which is made of the same material
     vec4 s = nearSphere(p);
     vec3 n;
@@ -650,48 +623,7 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     vec3 glass = through * 0.8 + env * Fg + irid * (0.7 + 1.6 * uAudio.w) + vec3(rimLine) * 1.3;
     return hydraPaint(mix(chrome, glass, gm), huv);
   }
-  float cz = (floor(p.z / PS) + 0.5) * PS;
-  float u = clamp((cz - uCamZ) / PRANGE, 0.0, 1.0);
-  float lv = pillarLevel(cz);
-  float h = 0.25 + lv * uB.x;
-  // a box's normal is the axis of the face we are on: no extra distance samples needed
-  vec3 lq = vec3(abs(p.x) - PX, p.y - h * 0.5, p.z - cz) / vec3(0.5, h * 0.5, 0.5);
-  vec3 aq = abs(lq);
-  vec3 n = aq.x > aq.y && aq.x > aq.z ? vec3(sign(lq.x) * sign(p.x), 0.0, 0.0)
-         : aq.y > aq.z ? vec3(0.0, sign(lq.y), 0.0) : vec3(0.0, 0.0, sign(lq.z));
-  vec3 r = reflect(rd, n);
-  float fr = 0.08 + 0.92 * pow(1.0 - max(dot(-rd, n), 0.0), 4.0);
-  vec3 env = r.y > 0.0 ? skyBase(r) : mix(uWater, hazeCol(r), 0.5);
-  vec3 col = uPilCol * (uSunCol * max(dot(n, uSun), 0.0) + amb * 0.6);
-  col = mix(col, env, fr * 0.8);
-  vec3 hue = mix(uAur, uSunCol, u);
-  if (n.y > 0.5) {
-    col += hue * (0.08 + 1.0 * lv);
-  } else {
-    float band = smoothstep(0.40, 0.48, abs(fract(p.y * 1.2) - 0.5));
-    float top = smoothstep(h - 0.6, h, p.y);
-    col += hue * (band * 0.5 + top * 1.3) * (0.12 + 1.6 * lv);
-  }
-  if (uD.y > 0.01) {
-    // glass block: clear body, bright iridescent edges, level glow along the top
-    vec3 q = vec3(abs(p.x) - PX, p.y - h * 0.5, p.z - cz);
-    vec3 ed = vec3(0.5, h * 0.5, 0.5) - abs(q);
-    float a1 = min(ed.x, min(ed.y, ed.z)), a3 = max(ed.x, max(ed.y, ed.z));
-    float a2 = ed.x + ed.y + ed.z - a1 - a3;          // distance to the nearest edge
-    float edgeL = exp(-a2 * a2 / 0.0018);
-    vec3 tr = refract(rd, n, 0.72);
-    vec3 through = mix(hazeCol(tr), uSkyTop, clamp(tr.y * 2.0, 0.0, 1.0)) * 0.22;
-    vec3 pc = prism(u * 0.9 + p.y * 0.06 + uTime * 0.05);
-    float topG = smoothstep(h - 0.5, h, p.y);
-    vec3 glass = through * 0.7 + env * fr * 0.25 + pc * edgeL * (0.7 + 2.8 * lv) + pc * topG * (0.1 + 1.4 * lv) * 0.5;
-    col = mix(col, glass, uD.y);
-  }
-  if (uHydAmt > 0.01) {
-    float lx = abs(p.x) - PX + 0.5, lz = p.z - cz + 0.5;
-    vec2 puv = abs(n.x) > 0.5 ? vec2(lz, p.y / h) : n.y > 0.5 ? vec2(lx, lz) : vec2(lx, p.y / h);
-    col = hydraPaint(col, puv);
-  }
-  return col;
+  return vec3(0.0);                               // (no other surfaces)
 }
 
 // Everything after the main march: the hit surface, the sky, or the water with its reflection.
@@ -1091,7 +1023,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '21';                                    // shown in Info, to check which version is running
+  var BUILD = '22';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1783,7 +1715,7 @@ void main() {
      Mastered tracks are loud and compressed: the spectrum barely moves in absolute
      terms. So each of the 64 bands tracks its own recent loudest and quietest level
      (in dB, a few seconds of memory) and is drawn relative to that window. A kick that
-     lifts the low bands by only 3 to 6 dB still swings those pillars through most of
+     lifts the low bands by only 3 to 6 dB still swings those bands through most of
      their height. Sensitivity narrows or widens the smallest window allowed. Kicks are
      found by spectral flux (sudden rises across the low bands) against an adaptive
      threshold, which works on compressed music where plain loudness barely changes. */
@@ -1870,8 +1802,8 @@ void main() {
     energy += ((rb * 0.6 + rm * 0.4) - energy) * Math.min(1, dt * 1.5);   // slow, for camera motion
     beat *= Math.exp(-dt * 9);
     beatEnv += (beat - beatEnv) * Math.min(1, dt * (beat > beatEnv ? 30 : 9));
-    // pillars: the spectrum plus a kick pump that is strongest on the near (bass) pillars
-    // While a steady beat is present, the low pillars duck between kicks and slam back
+    // spectrum texture (it drove the pillars, since removed): the spectrum plus a kick pump
+    // While a steady beat is present, the low bands duck between kicks and slam back
     // up on each one (sidechain style), so the kick reads clearly even when sustained
     // bass keeps those bands loud the whole time.
     groove += (((live() ? bt.locked : true) ? 1 : 0) - groove) * Math.min(1, dt * 2);
