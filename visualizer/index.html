@@ -171,8 +171,8 @@ button[hidden], .filebtn[hidden] { display: none; }
   .transport button { flex: 1 1 0; }
   #seek { order: 10; flex: 1 1 100%; }
 }
-#meter { height: 3px; border-radius: 2px; background: rgba(255,255,255,0.1); overflow: hidden; }
-#meter i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform 0.08s linear; }
+#meter { height: 4px; display: flex; gap: 4px; }   /* four bars: bass, low mids, high mids, treble */
+#meter i { display: block; height: 100%; flex: 1 1 0; border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,0.08); background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform 0.08s linear; }
 #fail {
   position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
   padding: 24px; text-align: center; color: var(--ink); background: #05070d;
@@ -207,7 +207,7 @@ button[hidden], .filebtn[hidden] { display: none; }
       <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Position in the song">
       <span class="time" id="tDur">0:00</span>
     </div>
-    <div id="meter" aria-hidden="true"><i></i></div>
+    <div id="meter" aria-hidden="true" title="Bass, low mids, high mids, treble"><i></i><i></i><i></i><i></i></div>
     <div class="row small">
       <button id="nextBtn" type="button">Next scene</button>
       <button id="logoBtn" type="button">Logo: Sky</button>
@@ -256,6 +256,9 @@ uniform float uTime, uCamZ, uFocal, uFit;   // uFit < 1 on very wide screens: sk
 uniform vec3 uCam;
 uniform vec2 uLook;
 uniform vec4 uAudio;            // bass, mid, treble, beat pulse
+uniform vec4 uHit;              // snare pulse, hi-hat pulse, seconds since the last kick, that kick's strength
+uniform vec4 uBand;             // levels of four frequency ranges: sub/bass, low mids, high mids, treble
+uniform float uHalfAz;          // half of the horizontal field of view, in radians
 uniform sampler2D uSpec, uWave; // 64 band spectrum; waveform: 256 samples x 64 rows of history
 uniform float uHistRow;         // the newest row of the waveform history
 uniform vec3 uSkyTop, uSkyHor, uSunCol, uSun, uTerA, uTerB, uWater, uPilCol, uSphTint, uAur;
@@ -403,13 +406,19 @@ vec3 hazeCol(vec3 rd) {
   return uSkyHor + uSunCol * pow(sd, 10.0) * 0.35;
 }
 
+// A ring of light that races down the valley from the camera on every kick.
+float kickRing(float z) {
+  float dz = z - uCamZ - uHit.z * 70.0;
+  return exp(-dz * dz / 9.0) * uHit.w * exp(-uHit.z * 2.4);
+}
+
 // Sky without the emblem or the glass head: used for reflections on the orbs and the C,
 // which keeps the shader small (sky() is inlined at every call site).
 vec3 skyBase(vec3 rd) {
   float y = max(rd.y, 0.0);
   vec3 c = mix(uSkyHor, uSkyTop, 1.0 - exp(-y * 3.2));
   float sd = max(dot(rd, uSun), 0.0);
-  c += uSunCol * pow(sd, 10.0) * 0.3 * (1.0 + 0.6 * uAudio.x);
+  c += uSunCol * pow(sd, 10.0) * 0.3 * (1.0 + 0.6 * uAudio.x + 1.2 * uAudio.w);
   c = mix(c, hazeCol(rd), exp(-y * 16.0));
 
   if (uC.z > 0.01 && rd.y > 0.0) {
@@ -417,7 +426,7 @@ vec3 skyBase(vec3 rd) {
     float hs = hash2(floor(sp));
     vec2 fp = fract(sp) - 0.5;
     float st = step(0.975, hs) * smoothstep(0.3, 0.0, length(fp));
-    c += vec3(st) * uC.z * (0.5 + 1.2 * uAudio.z * fract(hs * 91.7)) * smoothstep(0.02, 0.3, rd.y);
+    c += vec3(st) * uC.z * (0.5 + (1.2 * uAudio.z + 3.0 * uHit.y) * fract(hs * 91.7)) * smoothstep(0.02, 0.3, rd.y);
   }
 
   float cl = 0.0;
@@ -438,7 +447,20 @@ vec3 skyBase(vec3 rd) {
   float dy = rd.y - cy;
   float g = exp(-abs(dy) * 60.0) * 1.7 + step(0.0, dy) * exp(-dy * 7.0) * 0.28;
   vec3 rib = mix(uAur, prism(u * 1.3 + uTime * 0.05) * 1.3, uD.z);
-  c += rib * g * uC.y * (0.4 + 0.9 * uAudio.z + 0.6 * uAudio.w) * (1.0 - cl * 0.5);
+  c += rib * g * uC.y * (0.4 + 0.9 * uAudio.z + 0.6 * uAudio.w + 1.3 * uHit.x) * (1.0 - cl * 0.5);
+
+  // Spectrum aurora: rays of light standing on the ribbon. Bass is straight ahead, treble
+  // out toward the edges of the view; each ray climbs with the level of its frequency.
+  if (dy > 0.0) {
+    float su = clamp(abs(az) / (uHalfAz * 1.05), 0.0, 1.0);
+    float lv = texture2D(uSpec, vec2(su, 0.5)).r;
+    float len = (0.03 + 0.34 * lv) * uFit;
+    float body = smoothstep(len, 0.0, dy);
+    body *= body;                                     // brightest at the ribbon, fading out upward
+    float rays = 0.55 + 0.45 * sin(az * 150.0 + 2.0 * sin(az * 37.0 + uTime * 0.8));
+    vec3 ac = mix(mix(uAur, uSunCol, su), prism(su * 0.8 + uTime * 0.05) * 1.2, uD.z);
+    c += ac * body * rays * lv * uC.y * (0.55 + 0.8 * uHit.x) * (1.0 - cl * 0.6);
+  }
 
   return c;
 }
@@ -480,8 +502,12 @@ vec3 sky(vec3 rd) {
 vec4 sphereAt(float id) {
   float h1 = hash1(id * 1.37 + 3.1), h2 = hash1(id * 7.13 + 1.7);
   float k = mod(id, 3.0);
-  float r = (0.8 + 0.9 * h1) * uB.y * (1.0 + 0.15 * uAudio.x + 0.15 * uAudio.w);
-  float bob = 0.35 * sin(uTime * 0.7 + id * 2.1);
+  // each orb follows one frequency range (by its place in the row): it swells and lifts
+  // with that range's level, so bass orbs and treble orbs move at different moments
+  float bi = mod(id, 4.0);
+  float bl = bi < 0.5 ? uBand.x : bi < 1.5 ? uBand.z : bi < 2.5 ? uBand.y : uBand.w;
+  float r = (0.8 + 0.9 * h1) * uB.y * (0.85 + 0.55 * bl + 0.12 * uAudio.w);
+  float bob = 0.35 * sin(uTime * 0.7 + id * 2.1) + 0.7 * bl;
   float x = 7.6 + 2.5 * h2;
   float y = r + 0.5 + 1.5 * h1 + bob;
   if (k < 0.5) x = -x;
@@ -592,7 +618,18 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     base = mix(base, uTerB * 1.25 + 0.08, smoothstep(0.5, 0.0, p.y) * 0.5);
     float dif = max(dot(n, uSun), 0.0);
     float fill = max(dot(n, normalize(vec3(-uSun.x, 0.5, -uSun.z))), 0.0);
-    return base * (uSunCol * dif * 1.9 + amb * (0.6 + 0.4 * n.y) + uSkyHor * fill * 0.45);
+    vec3 lit = base * (uSunCol * dif * 1.9 + amb * (0.6 + 0.4 * n.y) + uSkyHor * fill * 0.45);
+    // the mountains as a spectrum: glowing contour lines, bass at the waterline and treble
+    // toward the peaks, each height lighting up with its frequency
+    float su = clamp(alt * 1.7, 0.0, 1.0);
+    float sv = texture2D(uSpec, vec2(su, 0.5)).r;
+    // (lines only on real slopes and not too far away, where they would speckle)
+    float ln = smoothstep(0.43, 0.5, abs(fract(p.y * 1.3 - uTime * 0.12) - 0.5))
+             * (1.0 - smoothstep(15.0, 50.0, t)) * smoothstep(0.04, 0.16, slope);
+    vec3 hue = mix(mix(uAur, uSunCol, su), prism(su * 0.8 + uTime * 0.05), uD.z);
+    lit += hue * sv * (ln * 1.0 + 0.2 * sv);
+    lit += uAur * kickRing(p.z) * 1.5;
+    return lit;
   }
   {
     // the orbs, and the 3D C, which is made of the same material
@@ -626,6 +663,10 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
   return vec3(0.0);                               // (no other surfaces)
 }
 
+float waveH(vec2 q, vec3 a) {
+  return noise(q) * a.x + noise(q * 0.23 + 7.0) * a.y + noise(q * 3.3 + 3.0) * a.z;
+}
+
 // Everything after the main march: the hit surface, the sky, or the water with its reflection.
 vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float HB) {
   if (m > 0.5 && t <= tmax) return fogged(shade(ro + rd * t, rd, m, t), rd, t);
@@ -633,10 +674,15 @@ vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float H
 
   vec3 pw = ro + rd * tw;
   vec2 q = pw.xz * 0.9 + vec2(0.0, uTime * 0.6);
-  float amp = uB.w * (1.0 - uB.z) * (0.5 + uAudio.y) / (1.0 + tw * 0.06);
+  // Waves by frequency: bass and kicks raise long swells, the mids drive the ripples, and
+  // treble and hi-hats add fine glitter close to the camera.
+  float wet = uB.w * (1.0 - uB.z) / (1.0 + tw * 0.06);
+  vec3 wa = wet * vec3(0.5 + uAudio.y,
+                       3.0 * (0.3 + 2.0 * uAudio.x + 2.2 * uAudio.w),
+                       0.5 * (0.15 + 1.6 * uAudio.z + 1.8 * uHit.y) * (1.0 - smoothstep(18.0, 55.0, tw)));
   float e = 0.15;
-  vec3 n = normalize(vec3((noise(q + vec2(e, 0.0)) - noise(q - vec2(e, 0.0))) * amp, 1.0,
-                          (noise(q + vec2(0.0, e)) - noise(q - vec2(0.0, e))) * amp));
+  vec3 n = normalize(vec3(waveH(q + vec2(e, 0.0), wa) - waveH(q - vec2(e, 0.0), wa), 1.0,
+                          waveH(q + vec2(0.0, e), wa) - waveH(q - vec2(0.0, e), wa)));
   vec3 rr = reflect(rd, n);
   rr.y = abs(rr.y) + 0.004;
   rr = normalize(rr);
@@ -663,6 +709,7 @@ vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float H
   vec3 base = mix(uWater * (0.5 + 0.5 * amb), tile, uB.z);
   float R = mix(mix(0.5, 0.3, uB.z), 1.0, fres);
   vec3 col = mix(base, refl, R);
+  col += uAur * kickRing(pw.z) * 0.9;
   return fogged(col, rd, tw);
 }
 
@@ -1023,7 +1070,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '22';                                    // shown in Info, to check which version is running
+  var BUILD = '23';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1097,7 +1144,7 @@ void main() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uGlass', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uGlass', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig', 'uHit', 'uBand', 'uHalfAz'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -1397,11 +1444,32 @@ void main() {
   var stream = null, streamSrc = null, streamGain = null;
   var fdb = new Float32Array(1024), td = new Uint8Array(2048), spec = new Float32Array(64);
   var bandDb = new Float32Array(64), prevDb = new Float32Array(64), lo = new Float32Array(64), hi = new Float32Array(64);
-  var bass = 0, mid = 0, treb = 0, beat = 0, beatEnv = 0, energy = 0, lastBeat = 0;
+  var bass = 0, mid = 0, treb = 0, beat = 0, beatEnv = 0, energy = 0, lastBeat = 0, kickStr = 0;
+  var specRaw = new Float32Array(64);
+  var band4 = [0, 0, 0, 0];                          // sub/bass, low mids, high mids, treble
+  // Separate hit detectors for the snare range and the hi-hat range, so different drums
+  // (and different parts of the spectrum generally) drive different parts of the picture.
+  function makeOnset() { return { hist: new Float32Array(45), sorted: new Float32Array(45), pos: 0, prev: 0, pulse: 0, env: 0, last: 0, count: 0 }; }
+  var snareD = makeOnset(), hatD = makeOnset();
+  function onsetStep(o, flux, t, dt, gap, floor, k) {
+    o.hist[o.pos] = flux; o.pos = (o.pos + 1) % o.hist.length;
+    o.sorted.set(o.hist); o.sorted.sort();
+    var med = o.sorted[22], q75 = o.sorted[33];
+    var thr = med + (k / sens) * Math.max(q75 - med, 1.5) + floor;
+    if (o.prev > thr && o.prev >= flux && t - o.last > gap) {
+      o.pulse = Math.min(1, 0.55 + 0.45 * (o.prev - thr) / (thr + 1)); o.last = t; o.count++;
+    }
+    o.prev = flux;
+  }
+  function onsetDecay(o, dt, rate) {
+    o.pulse *= Math.exp(-dt * rate);
+    o.env += (o.pulse - o.env) * Math.min(1, dt * (o.pulse > o.env ? 40 : 14));
+  }
   var groove = 0, fluxSorted = new Float32Array(45), fluxHist = new Float32Array(45), fluxPos = 0, fluxPrev = 0, beatHit = false, level = 0, sens = 1;
   function resetLevels() {
     for (var i = 0; i < 64; i++) { lo[i] = -70; hi[i] = -40; prevDb[i] = -100; }
     fluxHist.fill(0); fluxPrev = 0; trackReset();
+    snareD.hist.fill(0); snareD.prev = 0; hatD.hist.fill(0); hatD.prev = 0;
   }
 
   function ensureCtx() {
@@ -1709,7 +1777,7 @@ void main() {
     bt.locked = bt.locked ? best > 0.52 / s : best > 0.62 / s;
   }
   resetLevels();
-  function fireBeat(t, strength) { beat = Math.max(beat, strength); lastBeat = t; beatHit = true; }
+  function fireBeat(t, strength) { beat = Math.max(beat, strength); lastBeat = t; beatHit = true; kickStr = strength; }
 
   /* ---------- Analysis ----------
      Mastered tracks are loud and compressed: the spectrum barely moves in absolute
@@ -1727,7 +1795,7 @@ void main() {
       analyser.getByteTimeDomainData(td);
       var hz = ctx.sampleRate / analyser.fftSize;
       var minRange = 10 / sens, drift = dt * 6, atk = Math.min(1, dt * 40), rel = dt * 3.2;
-      var flux = 0, loudest = -120;
+      var flux = 0, fluxLo = 0, fluxMid = 0, fluxHi = 0, loudest = -120;
       for (i = 0; i < 64; i++) {
         var a = Math.floor(30 * Math.pow(400, i / 64) / hz);
         var b = Math.max(a + 1, Math.ceil(30 * Math.pow(400, (i + 1) / 64) / hz));
@@ -1744,7 +1812,11 @@ void main() {
         var v = Math.max(0, Math.min(1, (d - (hi[i] - range)) / range));
         v = Math.pow(v, 1.5) * smoothstep(-92, -64, hi[i]);     // silent bands stay flat
         spec[i] = v > spec[i] ? spec[i] + (v - spec[i]) * atk : Math.max(v, spec[i] - rel);
-        flux += Math.max(0, d - prevDb[i]) * (i < 16 ? 1 : 0.25);
+        var rise = Math.max(0, d - prevDb[i]);
+        flux += rise * (i < 16 ? 1 : 0.25);
+        if (i < 16) fluxLo += rise;
+        else if (i >= 22 && i < 45) fluxMid += rise;         // about 250 Hz to 2 kHz: snares, claps
+        else if (i >= 50) fluxHi += rise;               // above about 3 kHz: hi-hats, cymbals
         prevDb[i] = d;
       }
       level = Math.max(0, Math.min(1, (loudest + 85) / 60));
@@ -1758,6 +1830,10 @@ void main() {
       var thr = med + (1.5 / sens) * Math.max(q75 - med, 1.5) + 3;
       var onset = fluxPrev > thr && fluxPrev >= flux, fluxPrevPeak = fluxPrev;
       fluxPrev = flux;
+      // a snare or clap is a burst across the mids that is not just a kick's click: it has
+      // to stand well clear of the recent level, and outweigh what the low bands did
+      onsetStep(snareD, fluxMid > fluxLo * 1.2 ? fluxMid : 0, t, dt, 0.2, 10, 3);
+      onsetStep(hatD, fluxHi, t, dt, 0.1, 5, 2.5);
       trackPush(T, flux);
       if (T >= bt.nextEval && T - bt.start > 2.5) { trackEvaluate(); bt.nextEval = T + 0.5; }
 
@@ -1793,13 +1869,24 @@ void main() {
       }
       for (i = 0; i < 256; i++) waveTex[i] = 128 + 46 * Math.sin(i * 0.11 + t * 2.0) * Math.sin(i * 0.021 + t * 0.7);
       rb = 0.2 + 0.5 * kick; rm = 0.35 + 0.15 * Math.sin(t * 0.9); rt = 0.3 + 0.2 * Math.sin(t * 2.3);
-      if (ph < dt * 1.5 && t - lastBeat > 0.3) { beat = 0.7; lastBeat = t; beatHit = true; }
+      if (ph < dt * 1.5 && t - lastBeat > 0.3) { beat = 0.7; lastBeat = t; beatHit = true; kickStr = 0.7; }
+      // silent preview: a soft backbeat and ticking hats, so every reaction can be seen
+      var ph2 = (ph + 0.5) % 1, ph4 = (ph * 4) % 1;
+      if (ph2 < dt * 1.5) snareD.pulse = 0.6;
+      if (ph4 < dt * 6) hatD.pulse = 0.4;
       level = 0;
     }
     bass += (rb - bass) * Math.min(1, dt * 14);
     mid += (rm - mid) * Math.min(1, dt * 9);
     treb += (rt - treb) * Math.min(1, dt * 12);
     energy += ((rb * 0.6 + rm * 0.4) - energy) * Math.min(1, dt * 1.5);   // slow, for camera motion
+    onsetDecay(snareD, dt, 7); onsetDecay(hatD, dt, 14);
+    for (var bq = 0; bq < 4; bq++) {
+      var b0 = [0, 10, 26, 46][bq], b1 = [10, 26, 46, 64][bq], sum = 0;
+      for (i = b0; i < b1; i++) sum += spec[i];
+      sum /= (b1 - b0);
+      band4[bq] += (sum - band4[bq]) * Math.min(1, dt * (sum > band4[bq] ? 30 : 6));
+    }
     beat *= Math.exp(-dt * 9);
     beatEnv += (beat - beatEnv) * Math.min(1, dt * (beat > beatEnv ? 30 : 9));
     // spectrum texture (it drove the pillars, since removed): the spectrum plus a kick pump
@@ -1809,8 +1896,12 @@ void main() {
     groove += (((live() ? bt.locked : true) ? 1 : 0) - groove) * Math.min(1, dt * 2);
     for (i = 0; i < 64; i++) {
       var w = Math.max(0, 1 - i / 30) * groove;
-      var pv = spec[i] * (1 - 0.7 * w * (1 - beatEnv)) + beatEnv * 0.3 * w;
-      specTex[i] = Math.round(Math.min(1, pv) * 255);
+      specRaw[i] = Math.min(1, spec[i] * (1 - 0.7 * w * (1 - beatEnv)) + beatEnv * 0.3 * w);
+    }
+    // blend each band with its neighbours, so the aurora and the mountain glow have soft edges
+    for (i = 0; i < 64; i++) {
+      var sm = (specRaw[Math.max(0, i - 2)] + 2 * specRaw[Math.max(0, i - 1)] + 3 * specRaw[i] + 2 * specRaw[Math.min(63, i + 1)] + specRaw[Math.min(63, i + 2)]) / 9;
+      specTex[i] = Math.round(sm * 255);
     }
   }
   function smoothstep(e0, e1, x) { var u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return u * u * (3 - 2 * u); }
@@ -1819,7 +1910,7 @@ void main() {
   var skipFrame = false, autoChk = $('autoScenes');
   document.addEventListener('visibilitychange', function () { skipFrame = true; });
   var tPrev = 0, time = 0, camZ = 0, vel = 2.6, sdt = 1 / 60, frozen = false, meterTick = 0;
-  var meterBar = $('meter').firstChild;
+  var meterBars = $('meter').children;
   function frame(now) {
     requestAnimationFrame(frame);
     var raw = tPrev ? (now - tPrev) / 1000 : 1 / 60;
@@ -1853,8 +1944,8 @@ void main() {
     // camera speed follows the music's energy through an eased velocity, so beats
     // add a gentle surge instead of jerking the view forward
     var motion = calm ? 0.4 : 1;
-    var target = P[40] * motion * (1 + 1.0 * energy + (calm ? 0 : 0.35 * beatEnv));
-    vel += (target - vel) * Math.min(1, dt * 2.5);
+    var target = P[40] * motion * (1 + 1.0 * energy + (calm ? 0 : 0.9 * beatEnv));
+    vel += (target - vel) * Math.min(1, dt * 3.5);
     camZ += vel * dt;
     gpuPoll();
     var gq = gpuBegin();
@@ -1867,16 +1958,22 @@ void main() {
     // to 58 degrees (tan 58 = 1.6), and lower and shrink the sky elements to match.
     var focal0 = Math.max(aspect < 1 ? 1.05 : 1.45, aspect / 1.6);
     var fit = Math.min(1, Math.atan(1 / focal0) / Math.atan(1 / 1.45));
-    var focal = focal0 * (1 - (calm ? 0 : 0.03 * beatEnv));
+    var focal = focal0 * (1 - (calm ? 0 : 0.05 * beatEnv));
+    gl.uniform1f(U.uHalfAz, Math.atan(aspect / focal0));
     gl.uniform1f(U.uFit, fit);
 
     gl.uniform2f(U.uRes, rw, rh);
     gl.uniform1f(U.uTime, time);
     gl.uniform1f(U.uCamZ, camZ);
     gl.uniform1f(U.uFocal, focal);
-    gl.uniform3f(U.uCam, 1.4 * Math.sin(time * 0.13 * motion), 1.9 + 0.5 * Math.sin(time * 0.21) + 0.2 * energy, 0.04 * Math.sin(time * 0.1) * motion);
-    gl.uniform2f(U.uLook, 0.18 * Math.sin(time * 0.11) + 0.05 * Math.sin(time * 0.37), 0.03 + 0.05 * Math.sin(time * 0.17));
+    // kicks bounce the camera and dip its nose; snares rock it slightly side to side
+    var kb = calm ? 0 : beatEnv, sn = calm ? 0 : snareD.env;
+    gl.uniform3f(U.uCam, 1.4 * Math.sin(time * 0.13 * motion), 1.9 + 0.5 * Math.sin(time * 0.21) + 0.2 * energy + 0.3 * kb,
+      0.04 * Math.sin(time * 0.1) * motion + 0.014 * sn * (snareD.count % 2 ? 1 : -1));
+    gl.uniform2f(U.uLook, 0.18 * Math.sin(time * 0.11) + 0.05 * Math.sin(time * 0.37), 0.03 + 0.05 * Math.sin(time * 0.17) - 0.012 * kb);
     gl.uniform4f(U.uAudio, bass, mid, treb, beatEnv);
+    gl.uniform4f(U.uHit, snareD.env, hatD.env, Math.min(10, time - lastBeat), kickStr);
+    gl.uniform4f(U.uBand, band4[0], band4[1], band4[2], band4[3]);
     gl.uniform3f(U.uSkyTop, P[0], P[1], P[2]);
     gl.uniform3f(U.uSkyHor, P[3], P[4], P[5]);
     gl.uniform3f(U.uSunCol, P[6], P[7], P[8]);
@@ -1888,7 +1985,8 @@ void main() {
     gl.uniform3f(U.uPilCol, P[20], P[21], P[22]);
     gl.uniform3f(U.uSphTint, P[23], P[24], P[25]);
     gl.uniform3f(U.uAur, P[26], P[27], P[28]);
-    gl.uniform4f(U.uA, P[29], P[30], P[31], P[32]);
+    // the mountains heave with the bass and jump a little on each kick
+    gl.uniform4f(U.uA, P[29] * (1 + (calm ? 0 : 0.06 * bass + 0.07 * beatEnv)), P[30], P[31], P[32]);
     gl.uniform4f(U.uB, P[33], P[34], P[35], P[36]);
     gl.uniform4f(U.uC, P[37], P[38], P[39], calm ? 0 : 1);
     // emblem: hits widen the color split and briefly slice the rows sideways
@@ -1958,7 +2056,7 @@ void main() {
     hydraFrame(now, raw);
 
     // scaleX, not width: moving the bar this way never makes the page re-lay itself out
-    if (++meterTick % 4 === 0) meterBar.style.transform = 'scaleX(' + Math.min(1, level * 1.6).toFixed(2) + ')';
+    if (++meterTick % 4 === 0) for (var mb = 0; mb < 4; mb++) meterBars[mb].style.transform = 'scaleX(' + (level > 0 ? Math.min(1, band4[mb] * 1.4) : 0).toFixed(2) + ')';
   }
   requestAnimationFrame(frame);
 
@@ -2455,7 +2553,7 @@ void main() {
 
   window.__viz = { setScene: setScene, freeze: function (v) { frozen = v; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
     hydra: function () { return { loaded: !!hydra, on: hydraOn, msg: $('hydraMsg').textContent, cw: hydraCv.width, ch: hydraCv.height }; },
-    stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, at: audioEl ? audioEl.currentTime : 0 }; } };
+    stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, at: audioEl ? audioEl.currentTime : 0 }; } };
 })();
 </script>
 </body>
