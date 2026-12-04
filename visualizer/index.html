@@ -2207,7 +2207,7 @@ void main() {
     if (capCanvas.width !== w || capCanvas.height !== h) { capCanvas.width = w; capCanvas.height = h; }
     capCtx.drawImage(capVideo, 0, 0, w, h);
   }
-  function startCapture(deviceId) {
+  function startVideoCapture(deviceId) {   // (startCapture is the computer-audio capture)
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { hydraSay('This browser cannot open video devices here.', true); return; }
     hydraSay('Opening the capture device...');
     navigator.mediaDevices.getUserMedia({ video: deviceId ? { deviceId: { exact: deviceId } } : true, audio: false }).then(function (st) {
@@ -2239,8 +2239,8 @@ void main() {
                'The capture device could not start: ' + (e && e.message ? e.message : e), true);
     });
   }
-  $('capBtn').addEventListener('click', function () { startCapture(null); });
-  $('capSel').addEventListener('change', function () { startCapture(this.value); });
+  $('capBtn').addEventListener('click', function () { startVideoCapture(null); });
+  $('capSel').addEventListener('change', function () { startVideoCapture(this.value); });
   $('hydraWhere').addEventListener('click', function () { setWhere(WHERE[(WHERE.indexOf(hydraWhere) + 1) % WHERE.length]); });
   setWhere(hydraWhere);
   $('hydraBtn').addEventListener('click', function () { showHydraPanel(); });
