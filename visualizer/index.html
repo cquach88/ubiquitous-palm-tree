@@ -1091,9 +1091,11 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '20';                                    // shown in Info, to check which version is running
+  var BUILD = '21';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
-    'uniform float uAna, uAnaTime, uAnaKick, uAnaLines;',
+    'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
+    // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
+    'vec3 aTex(sampler2D img, vec2 u) { return texture2D(img, vec2(u.x, mix(u.y, 1.0 - u.y, uAnaFlip))).rgb; }',
     'float ahash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
     'vec3 toYIQ(vec3 c) { return vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312))); }',
     'vec3 toRGB(vec3 y) { return vec3(y.x + 0.956 * y.y + 0.621 * y.z, y.x - 0.272 * y.y - 0.647 * y.z, y.x - 1.106 * y.y + 1.703 * y.z); }',
@@ -1109,10 +1111,10 @@ void main() {
     '  u.x += jit;',
     '  if (u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0) return vec3(0.0);',
     '  float cw = 1.6 / L;',
-    '  vec3 y0 = toYIQ(texture2D(img, u).rgb);',
-    '  vec3 yA = toYIQ(texture2D(img, u - vec2(cw, 0.0)).rgb);',
-    '  vec3 yB = toYIQ(texture2D(img, u - vec2(cw * 2.0, 0.0)).rgb);',
-    '  vec3 yC = toYIQ(texture2D(img, u + vec2(cw, 0.0)).rgb);',
+    '  vec3 y0 = toYIQ(aTex(img, u));',
+    '  vec3 yA = toYIQ(aTex(img, u - vec2(cw, 0.0)));',
+    '  vec3 yB = toYIQ(aTex(img, u - vec2(cw * 2.0, 0.0)));',
+    '  vec3 yC = toYIQ(aTex(img, u + vec2(cw, 0.0)));',
     '  float Y = y0.x * 0.7 + (yA.x + yC.x) * 0.15;',
     '  vec2 IQ = (yA.yz * 0.35 + yB.yz * 0.3 + y0.yz * 0.25 + yC.yz * 0.1) * 1.15;',
     '  vec3 c = clamp(toRGB(vec3(Y, IQ)), 0.0, 1.0);',
@@ -1139,7 +1141,7 @@ void main() {
     gl.bindAttribLocation(post, loc, 'p');
     gl.linkProgram(post);
     if (!gl.getProgramParameter(post, gl.LINK_STATUS)) throw new Error('post link failed');
-    ['uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+    ['uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
     fbo = gl.createFramebuffer(); fboTex = gl.createTexture();
     useFbo = true;
   } catch (e) { useFbo = false; }
@@ -2017,6 +2019,7 @@ void main() {
       gl.uniform1f(PU.uAnaTime, time);
       gl.uniform1f(PU.uAnaKick, calm ? 0 : beatEnv);
       gl.uniform1f(PU.uAnaLines, analogLines(canvas.height));
+      gl.uniform1f(PU.uAnaFlip, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gpuEnd(gq);
@@ -2109,6 +2112,7 @@ void main() {
             tex0: function () { return hydra.output.getCurrent(); },
             resolution: function () { return [hydraCv.width, hydraCv.height]; },
             uAna: 1,
+            uAnaFlip: 1,                                 // Hydra's picture is stored upside down
             uAnaTime: function () { return time; },
             uAnaKick: function () { return calm ? 0 : beatEnv; },
             uAnaLines: function () { return analogLines(hydraCv.height); }
@@ -2220,7 +2224,7 @@ void main() {
   }
   // a manual backup: if some machine still shows the picture upside down inside Hydra
   var s0Flip = false;
-  try { s0Flip = localStorage.getItem('mirrorsea.s0flip') === 'on'; } catch (e) {}
+  try { s0Flip = localStorage.getItem('mirrorsea.s0flip2') === 'on'; } catch (e) {}
   var capStream = null, capVideo = null, capCanvas = document.createElement('canvas'), capCtx = capCanvas.getContext('2d');
   capCanvas.width = 2; capCanvas.height = 2;
   function capFrame() {
@@ -2266,7 +2270,7 @@ void main() {
   showFlip();
   $('flipBtn').addEventListener('click', function () {
     s0Flip = !s0Flip;
-    try { localStorage.setItem('mirrorsea.s0flip', s0Flip ? 'on' : 'off'); } catch (e) {}
+    try { localStorage.setItem('mirrorsea.s0flip2', s0Flip ? 'on' : 'off'); } catch (e) {}
     showFlip();
   });
   $('capSel').addEventListener('change', function () { startVideoCapture(this.value); });
