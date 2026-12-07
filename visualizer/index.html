@@ -179,6 +179,37 @@ button[hidden], .filebtn[hidden] { display: none; }
 }
 #fail p { max-width: 46ch; }
 @media (prefers-reduced-motion: reduce) { .plate, .strip { transition: none; } }
+/* Hide UI: everything goes away until Show controls, H or Esc brings it back. Moving the
+   mouse or tapping only shows the small Show controls button for a moment. */
+body.hideui .plate, body.hideui .strip { opacity: 0; pointer-events: none; }
+body.hideui #info, body.hideui #hydraPanel, body.hideui #presetPanel { visibility: hidden; }
+body.hideui { cursor: none; }
+body.hideui.peek { cursor: auto; }
+#showUi {
+  position: absolute; z-index: 5; flex: none; min-height: 40px; font-size: 14px;
+  right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+  background: rgba(5, 7, 13, 0.7); opacity: 0; pointer-events: none; transition: opacity 0.4s ease;
+}
+body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
+#hideBtn { border-color: var(--accent); color: var(--accent); }
+/* presets: saved looks */
+#presetPanel {
+  position: absolute; z-index: 4;
+  top: max(64px, calc(env(safe-area-inset-top) + 48px)); right: max(16px, env(safe-area-inset-right));
+  width: min(380px, calc(100% - 32px)); max-height: calc(100% - 96px); overflow: auto;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; border-radius: 12px; background: rgba(5, 7, 13, 0.82); border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+#presetPanel[hidden] { display: none; }
+#presetPanel .hp-head input { flex: 1 1 140px; min-width: 0; min-height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,0.07); color: var(--ink); font: 500 13px var(--font-body); }
+#presetList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#presetList li { display: flex; gap: 6px; }
+#presetList button { min-height: 38px; font-size: 14px; }
+#presetList .load { flex: 1 1 auto; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; }
+#presetList .del { flex: 0 0 auto; min-width: 40px; padding: 0 10px; }
+#presetList .empty { color: var(--muted); font-size: 13px; }
+#presetPanel .hp-foot button { min-height: 34px; font-size: 13px; padding: 0 10px; flex: 0 0 auto; }
 </style>
 </head>
 <body>
@@ -218,7 +249,10 @@ button[hidden], .filebtn[hidden] { display: none; }
       <button id="qualBtn" type="button">Quality: Auto</button>
       <button id="fullBtn" type="button">Full screen</button>
       <button id="hydraBtn" type="button">Hydra</button>
+      <button id="ridgeBtn" type="button" title="Spectrum ridges on the water (R)">Ridges: On</button>
+      <button id="presetBtn" type="button" title="Save and recall your favorite looks (P)">Presets</button>
       <button id="infoBtn" type="button">Info</button>
+      <button id="hideBtn" type="button" title="Hide all controls for the show (H). Press H or Esc, or use Show controls in the corner, to bring them back.">Hide UI</button>
     </div>
     <div class="meta">
       <span id="status" role="status" aria-live="polite">Pick a music source. The mic works on any phone or computer.</span>
@@ -246,6 +280,18 @@ button[hidden], .filebtn[hidden] { display: none; }
 Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or hides this panel. Capture device: video from a capture adapter or camera as s1.
 <a href="https://hydra.ojack.xyz" target="_blank" rel="noopener">Hydra</a> by Olivia Jack and contributors, AGPL-3.0 (<a href="vendor/hydra/LICENSE" target="_blank">license</a>). Visualizer source: <a href="https://github.com/cquach88/ubiquitous-palm-tree/tree/claude/inspiring-ritchie-6txz4w/visualizer" target="_blank" rel="noopener">GitHub</a>.</div>
   </div>
+  <div id="presetPanel" hidden>
+    <div class="hp-head">
+      <strong>Presets</strong>
+      <input id="presetName" type="text" maxlength="40" placeholder="Name this look" aria-label="Preset name">
+      <button id="presetSave" type="button">Save current</button>
+      <button id="presetClose" type="button" aria-label="Close presets">Close</button>
+    </div>
+    <ul id="presetList"></ul>
+    <div class="hp-foot">A preset keeps the scene, logo, scope and look, analog TV, ridges, pulse, sensitivity, auto scene changes, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
+<span class="row"><button id="presetExport" type="button">Export</button><button id="presetImport" type="button">Import</button></span><input id="presetFile" type="file" accept="application/json,.json" hidden></div>
+  </div>
+  <button id="showUi" type="button">Show controls</button>
   <div id="info" aria-live="off"><button id="infoCopy" type="button">Copy</button><div id="infoText"></div></div>
   <div id="fail"><p id="failText"></p></div>
 </div>
@@ -260,8 +306,10 @@ uniform vec4 uAudio;            // bass, mid, treble, beat pulse
 uniform vec4 uHit;              // snare pulse, hi-hat pulse, (unused), (unused)
 uniform vec4 uRingPos, uRingAmp; // the last four kick rings: distance ahead of the camera, brightness
 uniform vec4 uBand;             // levels of four frequency ranges: sub/bass, low mids, high mids, treble
+uniform vec4 uOrbLv;            // the same four levels, eased slowly, for the orbs' gentle swell
+uniform vec4 uRidge;            // water ridges: amount, row spacing, live distance, half width
 uniform float uHalfAz;          // half of the horizontal field of view, in radians
-uniform sampler2D uSpec, uWave; // 64 band spectrum; waveform: 256 samples x 64 rows of history
+uniform sampler2D uSpec, uWave; // spectrum (row 0 live, rows 1 to 64 the water ridges' history); waveform: 256 samples x 64 rows
 uniform float uHistRow;         // the newest row of the waveform history
 uniform vec3 uSkyTop, uSkyHor, uSunCol, uSun, uTerA, uTerB, uWater, uPilCol, uSphTint, uAur;
 uniform vec4 uA;                // terrain height, terrace, snow, cloud
@@ -412,7 +460,7 @@ vec3 skyBase(vec3 rd) {
   // out toward the edges of the view; each ray climbs with the level of its frequency.
   if (dy > 0.0) {
     float su = clamp(abs(az) / (uHalfAz * 1.05), 0.0, 1.0);
-    float lv = texture2D(uSpec, vec2(su, 0.5)).r;
+    float lv = texture2D(uSpec, vec2(su, 0.5 / 65.0)).r;
     float len = (0.03 + 0.34 * lv) * uFit;
     float body = smoothstep(len, 0.0, dy);
     body *= body;                                     // brightest at the ribbon, fading out upward
@@ -456,12 +504,12 @@ vec3 sky(vec3 rd) {
 vec4 sphereAt(float id) {
   float h1 = hash1(id * 1.37 + 3.1), h2 = hash1(id * 7.13 + 1.7);
   float k = mod(id, 3.0);
-  // each orb follows one frequency range (by its place in the row): it swells and lifts
-  // with that range's level, so bass orbs and treble orbs move at different moments
+  // each orb follows one frequency range (by its place in the row) with a slow, eased
+  // swell; positions only drift gently, so the orbs never jolt or shake with the beat
   float bi = mod(id, 4.0);
-  float bl = bi < 0.5 ? uBand.x : bi < 1.5 ? uBand.z : bi < 2.5 ? uBand.y : uBand.w;
-  float r = (0.8 + 0.9 * h1) * uB.y * (0.7 + 0.9 * bl + 0.15 * uAudio.w);
-  float bob = 0.35 * sin(uTime * 0.7 + id * 2.1) + 1.4 * bl;
+  float bl = bi < 0.5 ? uOrbLv.x : bi < 1.5 ? uOrbLv.z : bi < 2.5 ? uOrbLv.y : uOrbLv.w;
+  float r = (0.8 + 0.9 * h1) * uB.y * (0.85 + 0.3 * bl);
+  float bob = 0.35 * sin(uTime * 0.7 + id * 2.1);
   float x = 7.6 + 2.5 * h2;
   float y = r + 0.5 + 1.5 * h1 + bob;
   if (k < 0.5) x = -x;
@@ -573,15 +621,6 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     float dif = max(dot(n, uSun), 0.0);
     float fill = max(dot(n, normalize(vec3(-uSun.x, 0.5, -uSun.z))), 0.0);
     vec3 lit = base * (uSunCol * dif * 1.9 + amb * (0.6 + 0.4 * n.y) + uSkyHor * fill * 0.45);
-    // the mountains as a spectrum: glowing contour lines, bass at the waterline and treble
-    // toward the peaks, each height lighting up with its frequency
-    float su = clamp(alt * 1.7, 0.0, 1.0);
-    float sv = texture2D(uSpec, vec2(su, 0.5)).r;
-    // (lines only on real slopes and not too far away, where they would speckle)
-    float ln = smoothstep(0.43, 0.5, abs(fract(p.y * 1.3 - uTime * 0.12) - 0.5))
-             * (1.0 - smoothstep(15.0, 50.0, t)) * smoothstep(0.04, 0.16, slope);
-    vec3 hue = mix(mix(uAur, uSunCol, su), prism(su * 0.8 + uTime * 0.05), uD.z);
-    lit += hue * sv * (ln * 1.0 + 0.2 * sv);
     lit += uAur * kickRing(p.z) * 1.5;
     return lit;
   }
@@ -619,6 +658,40 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
 
 float waveH(vec2 q, vec3 a) {
   return noise(q) * a.x + noise(q * 0.23 + 7.0) * a.y + noise(q * 3.3 + 3.0) * a.z;
+}
+
+// Water ridges: rows of spectrum lines standing on the water, like a ridge plot. Bass is in
+// the middle, treble toward the sides. Each row is fixed to the water and keeps the spectrum
+// it had when it came within uRidge.z of the camera (rows farther out show the live
+// spectrum), so the ridges flow toward you as you fly and never slide across the water.
+float ridgeH(float j, float u, float zRel) {
+  float row = zRel > uRidge.z ? 0.5 : 1.5 + mod(j, 64.0);
+  float y = row / 65.0, x = 0.02 + u * 0.8;   // three taps, so each ridge is a smooth curve
+  float s = texture2D(uSpec, vec2(x, y)).r * 0.5 + (texture2D(uSpec, vec2(x - 0.03, y)).r + texture2D(uSpec, vec2(x + 0.03, y)).r) * 0.25;
+  return (0.03 + 1.0 * s * s) * (1.0 - smoothstep(0.6, 1.0, u));
+}
+vec3 waterRidges(vec3 ro, vec3 rd, float tw, vec3 col) {
+  if (uRidge.x < 0.01 || rd.z < 0.02) return col;
+  float S = uRidge.y;
+  float j = floor(ro.z / S) + 1.0;
+  for (int k = 0; k < 44; k++) {
+    float tp = (j * S - ro.z) / rd.z;           // where the ray crosses this row's upright plane
+    if (tp > tw) break;                         // the water is hit first: nothing further is seen
+    vec3 p = ro + rd * tp;
+    float u = abs(p.x) / uRidge.w;
+    if (u < 1.0) {
+      float h = ridgeH(j, u, j * S - uCamZ);
+      if (p.y < h) {                            // the ray passes under this ridge's crest: it is seen
+        float w = 0.0045 * tp + 0.012;          // line thickness, about the same on screen near and far
+        float ln = smoothstep(w, w * 0.3, h - p.y);
+        vec3 hue = mix(mix(uAur, uSunCol, u), prism(u * 0.8 + uTime * 0.05) * 1.1, uD.z);
+        vec3 c = mix(col * 0.55, hue * (1.1 + 1.6 * h), ln);
+        return mix(col, c, uRidge.x * smoothstep(3.0, 7.0, tp) * (1.0 - smoothstep(28.0, 46.0, tp)));
+      }
+    }
+    j += 1.0;
+  }
+  return col;
 }
 
 // Everything after the main march: the hit surface, the sky, or the water with its reflection.
@@ -663,6 +736,7 @@ vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float H
   vec3 base = mix(uWater * (0.5 + 0.5 * amb), tile, uB.z);
   float R = mix(mix(0.5, 0.3, uB.z), 1.0, fres);
   vec3 col = mix(base, refl, R);
+  col = waterRidges(ro, rd, tw, col);
   col += uAur * kickRing(pw.z) * 0.9;
   return fogged(col, rd, tw);
 }
@@ -1013,7 +1087,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '28';                                    // shown in Info, to check which version is running
+  var BUILD = '29';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1024,7 +1098,7 @@ void main() {
     'vec3 analogTV(sampler2D img, vec2 uv) {',
     '  float L = uAnaLines, t = uAnaTime;',
     '  float line = floor(uv.y * L);',
-    '  float jit = (ahash(line * 1.7 + floor(t * 30.0)) - 0.5) * (0.0012 + 0.004 * uAnaKick);',
+    '  float jit = (ahash(line * 1.7 + floor(t * 30.0)) - 0.5) * (0.0012 + 0.0 * uAnaKick);',
     '  float band = 1.0 - fract(t * 0.045);',
     '  float tb = smoothstep(0.035, 0.0, abs(uv.y - band));',
     '  jit += tb * (ahash(line * 3.3 + t) - 0.5) * 0.025;',
@@ -1087,7 +1161,7 @@ void main() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig', 'uHit', 'uBand', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -1106,6 +1180,11 @@ void main() {
   var specTex = new Uint8Array(64), waveTex = new Uint8Array(256), waveF = new Float32Array(256);
   for (var wi = 0; wi < 256; wi++) waveF[wi] = 128;
   makeTex(0, 64);
+  // rows 1 to 64 of the spectrum texture hold the water ridges' history
+  var ridgeOn = true, ridgeAmt = 1, ridgeLast = null, RIDGE_S = 1.15, RIDGE_LIVE = 24;
+  try { if (localStorage.getItem('mirrorsea.ridges') === 'off') { ridgeOn = false; ridgeAmt = 0; } } catch (e) {}
+  gl.activeTexture(gl.TEXTURE0);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 64, 65, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(64 * 65));
   (function () {                                      // waveform: 256 samples x 64 frames of history
     var t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
@@ -1934,6 +2013,7 @@ void main() {
   var ringNext = 0, ringGaps = [], ringLastKick = -10, ringPeriod = 0.5, ringSpeed = 68;
   function ringAmp(rg, period) { return rg.age > 20 ? 0 : rg.str * Math.exp(-rg.age / period * 0.85); }
   document.addEventListener('visibilitychange', function () { skipFrame = true; });
+  var camEnergy = 0.5, orbLv = [0.5, 0.5, 0.5, 0.5];
   var tPrev = 0, time = 0, camZ = 0, vel = 2.6, sdt = 1 / 60, frozen = false, meterTick = 0;
   var meterBars = $('meter').children;
   function frame(now) {
@@ -1966,11 +2046,12 @@ void main() {
     }
     if (autoChk.checked && !frozen && ((sceneClock > 26 && beatHit) || sceneClock > 36)) setScene(sceneIx + 1, false);
 
-    // camera speed follows the music's energy through an eased velocity, so beats
-    // add a gentle surge instead of jerking the view forward
+    // camera speed follows the music's overall energy, eased over a few seconds, so the
+    // flight speeds up and slows down smoothly and never lurches on a beat
     var motion = calm ? 0.4 : 1;
-    var target = P[40] * motion * (0.75 + 1.7 * energy + (calm ? 0 : 0.9 * beatEnv));
-    vel += (target - vel) * Math.min(1, dt * 3.5);
+    camEnergy += (energy - camEnergy) * Math.min(1, dt * 0.5);
+    var target = P[40] * motion * (0.8 + 1.3 * camEnergy);
+    vel += (target - vel) * Math.min(1, dt * 1.2);
     camZ += vel * dt;
     gpuPoll();
     var gq = gpuBegin();
@@ -1983,7 +2064,7 @@ void main() {
     // to 58 degrees (tan 58 = 1.6), and lower and shrink the sky elements to match.
     var focal0 = Math.max(aspect < 1 ? 1.05 : 1.45, aspect / 1.6);
     var fit = Math.min(1, Math.atan(1 / focal0) / Math.atan(1 / 1.45));
-    var focal = focal0 * (1 - (calm ? 0 : 0.05 * beatEnv));
+    var focal = focal0;
     gl.uniform1f(U.uHalfAz, Math.atan(aspect / focal0));
     gl.uniform1f(U.uFit, fit);
 
@@ -1991,11 +2072,10 @@ void main() {
     gl.uniform1f(U.uTime, time);
     gl.uniform1f(U.uCamZ, camZ);
     gl.uniform1f(U.uFocal, focal);
-    // kicks bounce the camera and dip its nose; snares rock it slightly side to side
-    var kb = calm ? 0 : beatEnv, sn = calm ? 0 : snareD.env;
-    gl.uniform3f(U.uCam, 1.4 * Math.sin(time * 0.13 * motion), 1.9 + 0.5 * Math.sin(time * 0.21) + 0.6 * (energy - 0.5) + 0.3 * kb,
-      0.04 * Math.sin(time * 0.1) * motion + 0.014 * sn * (snareD.count % 2 ? 1 : -1));
-    gl.uniform2f(U.uLook, 0.18 * Math.sin(time * 0.11) + 0.05 * Math.sin(time * 0.37), 0.03 + 0.05 * Math.sin(time * 0.17) - 0.012 * kb);
+    // the camera glides: slow drifts plus a gentle rise with the music's energy, no beat jolts
+    gl.uniform3f(U.uCam, 1.4 * Math.sin(time * 0.13 * motion), 1.9 + 0.5 * Math.sin(time * 0.21) + 0.4 * (camEnergy - 0.5),
+      0.04 * Math.sin(time * 0.1) * motion);
+    gl.uniform2f(U.uLook, 0.18 * Math.sin(time * 0.11) + 0.05 * Math.sin(time * 0.37), 0.03 + 0.05 * Math.sin(time * 0.17));
     gl.uniform4f(U.uAudio, bass, mid, treb, beatEnv);
     gl.uniform4f(U.uHit, snareD.env, hatD.env, 0, 0);
     // Kick rings. Each kick drum heard in the audio starts a ring at the camera. Rings move
@@ -2034,6 +2114,8 @@ void main() {
     gl.uniform4f(U.uRingPos, rings[0].z - camZ, rings[1].z - camZ, rings[2].z - camZ, rings[3].z - camZ);
     gl.uniform4f(U.uRingAmp, ringAmp(rings[0], period), ringAmp(rings[1], period), ringAmp(rings[2], period), ringAmp(rings[3], period));
     gl.uniform4f(U.uBand, band4[0], band4[1], band4[2], band4[3]);
+    for (var oq = 0; oq < 4; oq++) orbLv[oq] += (band4[oq] - orbLv[oq]) * Math.min(1, dt * 2.5);
+    gl.uniform4f(U.uOrbLv, orbLv[0], orbLv[1], orbLv[2], orbLv[3]);
     gl.uniform3f(U.uSkyTop, P[0], P[1], P[2]);
     gl.uniform3f(U.uSkyHor, P[3], P[4], P[5]);
     gl.uniform3f(U.uSunCol, P[6], P[7], P[8]);
@@ -2046,7 +2128,7 @@ void main() {
     gl.uniform3f(U.uSphTint, P[23], P[24], P[25]);
     gl.uniform3f(U.uAur, P[26], P[27], P[28]);
     // the mountains heave with the bass and jump a little on each kick
-    gl.uniform4f(U.uA, P[29] * (1 + (calm ? 0 : 0.14 * (bass - 0.3) + 0.08 * beatEnv)), P[30], P[31], P[32]);
+    gl.uniform4f(U.uA, P[29], P[30], P[31], P[32]);
     gl.uniform4f(U.uB, P[33], P[34], P[35], P[36]);
     gl.uniform4f(U.uC, P[37], P[38], P[39], calm ? 0 : 1);
     // emblem: hits widen the color split and briefly slice the rows sideways
@@ -2075,17 +2157,23 @@ void main() {
     gl.uniform4f(U.uOrbC2, 0.34 + (0.14 - 0.34) * paneAmt, 0.30 + (0.24 - 0.30) * paneAmt, paneAmt, 0);
     var sink = 1 - orbAmt;
     gl.uniform4f(U.uOrbC, orbAmt < 0.002 ? 0 : 1,
-      4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6) + (calm ? 0 : 0.3 * beatEnv),
-      21, 0.38 * Math.sin(time * 0.23) * (calm ? 0.4 : 1) + (calm ? 0 : 0.07 * beatEnv));
+      4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6),
+      21, 0.38 * Math.sin(time * 0.23) * (calm ? 0.4 : 1));
     // front: emblem 72% of screen height, narrowed on tall phones so it never clips
     var frontScale = logoInnerH / Math.min(1.44, 2 * aspect * 0.86 * logoInnerH / logoInnerW);
     var split = 2 + (calm ? 0 : 6 * beatEnv);   // texels; the artwork's own split is one art pixel (2 texels)
     gl.uniform4f(U.uLogoA, lmode, calm ? 0 : glitch, split * (lmode === 1 ? 2 : 1), 0.85 + 0.5 * beatEnv);
     // sky: the emblem spans 0.42 radians (about 24 degrees) of the view, centered 0.34 above the horizon
-    gl.uniform4f(U.uLogoB, LW, LH, frontScale * (1 - (calm ? 0 : 0.035 * beatEnv)), logoInnerH / (0.42 * fit));
+    gl.uniform4f(U.uLogoB, LW, LH, frontScale, logoInnerH / (0.42 * fit));
 
     gl.activeTexture(gl.TEXTURE0);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex);
+    // stamp the spectrum into each water ridge row as it comes within RIDGE_LIVE of the camera
+    var rj = Math.floor((camZ + RIDGE_LIVE) / RIDGE_S);
+    if (ridgeLast === null || rj - ridgeLast > 64 || rj < ridgeLast) ridgeLast = rj - 64;
+    for (; ridgeLast < rj; ) { ridgeLast++; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1 + ((ridgeLast % 64) + 64) % 64, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex); }
+    ridgeAmt += ((ridgeOn ? 1 : 0) - ridgeAmt) * Math.min(1, dt * 2);
+    gl.uniform4f(U.uRidge, ridgeAmt, RIDGE_S, RIDGE_LIVE, 7.0);
     gl.activeTexture(gl.TEXTURE1);
     histRow = (histRow + 1) % 64;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, histRow, 256, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, waveTex);
@@ -2581,11 +2669,15 @@ void main() {
     resize();
   });
   window.addEventListener('keydown', function (e) {
-    if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;   // typing code
+    if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' ||
+        (e.target.tagName === 'INPUT' && e.target.type === 'text'))) return;   // typing code or a preset name
     if (e.key === '`') { e.preventDefault(); showHydraPanel(); return; }
     if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { hydraPreset(+e.key - 1); return; }
-    if (e.key === 'Escape') {                         // the way out: Hydra off, then the panel closes
-      if (hydraOn) setHydra(false); else if (!$('hydraPanel').hidden) showHydraPanel(false);
+    if (e.key === 'Escape') {                         // the way out: controls back, then Hydra off, then panels close
+      if (hideUi) setHideUi(false);
+      else if (hydraOn) setHydra(false);
+      else if (!$('hydraPanel').hidden) showHydraPanel(false);
+      else if (!$('presetPanel').hidden) showPresets(false);
       document.body.classList.remove('quiet');
       return;
     }
@@ -2597,6 +2689,7 @@ void main() {
       if (e.key === ' ') togglePlay(); else jumpTo(0);
       return;
     }
+    if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey) { setHideUi(!hideUi); return; }   // works even right after clicking a button
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
     if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowRight') setScene(sceneIx + 1, false);
     else if (e.key === 'ArrowLeft') setScene(sceneIx - 1, false);
@@ -2607,7 +2700,8 @@ void main() {
     else if (e.key === 't' || e.key === 'T') toggleAnalog();
     else if (e.key === 'k' || e.key === 'K') togglePulse();
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
-    else if (e.key === 'h' || e.key === 'H') { clearTimeout(quietTimer); quietTimer = null; document.body.classList.toggle('quiet'); }
+    else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
+    else if (e.key === 'p' || e.key === 'P') showPresets();
   });
 
   var quietTimer = null;
@@ -2619,6 +2713,148 @@ void main() {
   }
   ['pointerdown', 'pointermove', 'keydown', 'focusin'].forEach(function (ev) { window.addEventListener(ev, wake, { passive: true }); });
   setInterval(function () { if (!document.body.classList.contains('quiet') && live() && !quietTimer) wake(); }, 2000);
+
+  /* ---------- Water ridges toggle ---------- */
+  function showRidges() { $('ridgeBtn').textContent = 'Ridges: ' + (ridgeOn ? 'On' : 'Off'); $('ridgeBtn').classList.toggle('on', ridgeOn); }
+  function setRidges(v) {
+    ridgeOn = v;
+    try { localStorage.setItem('mirrorsea.ridges', v ? 'on' : 'off'); } catch (e) {}
+    showRidges();
+  }
+  $('ridgeBtn').addEventListener('click', function () { setRidges(!ridgeOn); });
+  showRidges();
+
+  /* ---------- Hide UI ----------
+     Hides every control and panel. Moving the mouse or tapping shows only a small
+     "Show controls" button in the corner for a few seconds; it, H or Esc brings it all back. */
+  var hideUi = false, peekTimer = null;
+  function peek() {
+    if (!hideUi) return;
+    document.body.classList.add('peek');
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(function () { document.body.classList.remove('peek'); }, 2500);
+  }
+  function setHideUi(v) {
+    hideUi = v;
+    document.body.classList.toggle('hideui', v);
+    document.body.classList.remove('quiet');
+    if (v) { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); peek(); }
+    else { document.body.classList.remove('peek'); wake(); }
+  }
+  $('hideBtn').addEventListener('click', function () { setHideUi(true); });
+  $('showUi').addEventListener('click', function () { setHideUi(false); });
+  ['pointermove', 'pointerdown'].forEach(function (ev) { window.addEventListener(ev, peek, { passive: true }); });
+
+  /* ---------- Presets ---------- */
+  var PKEY = 'mirrorsea.presets';
+  function loadPresets() {
+    try { var a = JSON.parse(localStorage.getItem(PKEY) || '[]'); return Array.isArray(a) ? a.filter(function (x) { return x && typeof x.name === 'string' && x.s; }) : []; }
+    catch (e) { return []; }
+  }
+  function storePresets(a) {
+    try { localStorage.setItem(PKEY, JSON.stringify(a)); return true; }
+    catch (e) { setStatus('Could not save presets in this browser (storage is full or blocked).'); return false; }
+  }
+  function captureLook() {
+    return { v: 1, scene: sceneIx, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
+             analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn,
+             hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere } : null };
+  }
+  function applyLook(st) {
+    if (typeof st.scene === 'number' && SCENES[st.scene]) setScene(st.scene, false);
+    if (typeof st.autoScenes === 'boolean') autoChk.checked = st.autoScenes;
+    if (LOGO_MODES.indexOf(st.logo) >= 0) setLogo(st.logo);
+    if (SCOPE_SHOW.indexOf(st.scope) >= 0) scopeShow = st.scope;
+    if (typeof st.look === 'number' && st.look >= 0 && st.look < SCOPE_LOOKS.length) scopeLook = st.look;
+    if (typeof st.analog === 'boolean') analogOn = st.analog;
+    try {
+      localStorage.setItem('mirrorsea.scope', scopeShow); localStorage.setItem('mirrorsea.scopeLook', String(scopeLook));
+      localStorage.setItem('mirrorsea.analog', analogOn ? 'on' : 'off');
+    } catch (e) {}
+    showScope();
+    if ((st.pulse === 'kick' || st.pulse === 'tempo') && st.pulse !== pulseMode) togglePulse();
+    if (typeof st.sens === 'number' && st.sens >= 0.5 && st.sens <= 2.5) {
+      sens = st.sens; $('sensRange').value = sens;
+      try { localStorage.setItem('mirrorsea.sens', String(sens)); } catch (e) {}
+    }
+    if (typeof st.ridges === 'boolean') setRidges(st.ridges);
+    if (st.hydra && typeof st.hydra.code === 'string') {
+      $('hydraCode').value = st.hydra.code;
+      $('hydraPreset').value = 'custom';
+      if (WHERE.indexOf(st.hydra.where) >= 0) setWhere(st.hydra.where);
+      hydraRun(st.hydra.code);
+    } else if (hydraOn) setHydra(false);
+  }
+  function renderPresets() {
+    var list = $('presetList'), a = loadPresets();
+    list.textContent = '';
+    if (!a.length) {
+      var li0 = document.createElement('li'); li0.className = 'empty';
+      li0.textContent = 'No presets yet. Set up a look you like, name it above and press Save current.';
+      list.appendChild(li0); return;
+    }
+    a.forEach(function (pr, i) {
+      var li = document.createElement('li');
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'load'; b.textContent = pr.name;
+      b.title = 'Load "' + pr.name + '"';
+      b.addEventListener('click', function () { applyLook(pr.s); setStatus('Loaded preset "' + pr.name + '".'); });
+      var u = document.createElement('button'); u.type = 'button'; u.className = 'del'; u.textContent = 'Update';
+      u.title = 'Replace "' + pr.name + '" with the current look';
+      u.addEventListener('click', function () {
+        var all = loadPresets(); if (!all[i]) return;
+        all[i].s = captureLook(); if (storePresets(all)) setStatus('Updated preset "' + pr.name + '".');
+      });
+      var d = document.createElement('button'); d.type = 'button'; d.className = 'del'; d.textContent = '\u00d7';
+      d.setAttribute('aria-label', 'Delete "' + pr.name + '"'); d.title = 'Delete';
+      d.addEventListener('click', function () {
+        if (!confirm('Delete the preset "' + pr.name + '"?')) return;
+        var all = loadPresets(); all.splice(i, 1); storePresets(all); renderPresets();
+      });
+      li.appendChild(b); li.appendChild(u); li.appendChild(d); list.appendChild(li);
+    });
+  }
+  function showPresets(v) {
+    var show = typeof v === 'boolean' ? v : $('presetPanel').hidden;
+    $('presetPanel').hidden = !show;
+    $('presetBtn').classList.toggle('on', show);
+    if (show) renderPresets();
+  }
+  $('presetBtn').addEventListener('click', function () { showPresets(); });
+  $('presetClose').addEventListener('click', function () { showPresets(false); });
+  function savePreset() {
+    var a = loadPresets(), name = $('presetName').value.trim() || ('Look ' + (a.length + 1));
+    var at = -1; a.forEach(function (x, i) { if (x.name === name) at = i; });
+    if (at >= 0 && !confirm('A preset named "' + name + '" exists. Replace it?')) return;
+    var pr = { name: name, saved: new Date().toISOString(), s: captureLook() };
+    if (at >= 0) a[at] = pr; else a.push(pr);
+    if (storePresets(a)) { $('presetName').value = ''; renderPresets(); setStatus('Saved preset "' + name + '".'); }
+  }
+  $('presetSave').addEventListener('click', savePreset);
+  $('presetName').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); savePreset(); } });
+  $('presetExport').addEventListener('click', function () {
+    var blob = new Blob([JSON.stringify({ app: 'mirrorsea', presets: loadPresets() }, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mirrorsea-presets.json';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  });
+  $('presetImport').addEventListener('click', function () { $('presetFile').click(); });
+  $('presetFile').addEventListener('change', function () {
+    var f = this.files && this.files[0]; this.value = '';
+    if (!f) return;
+    f.text().then(function (txt) {
+      var data = JSON.parse(txt), inc = Array.isArray(data) ? data : data && data.presets;
+      if (!Array.isArray(inc)) throw new Error('no presets');
+      var a = loadPresets(), names = {}, n = 0;
+      a.forEach(function (x) { names[x.name] = 1; });
+      inc.forEach(function (x) {
+        if (!x || typeof x.name !== 'string' || !x.s || typeof x.s !== 'object') return;
+        var nm = x.name.slice(0, 40), k = 2;
+        while (names[nm]) nm = x.name.slice(0, 36) + ' (' + (k++) + ')';
+        names[nm] = 1; a.push({ name: nm, saved: x.saved || new Date().toISOString(), s: x.s }); n++;
+      });
+      if (storePresets(a)) { renderPresets(); setStatus('Imported ' + n + ' preset' + (n === 1 ? '' : 's') + '.'); }
+    }).catch(function () { setStatus('That file is not a Mirrorsea presets file.'); });
+  });
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(function () {});
