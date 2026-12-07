@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mirrorsea Check</title>
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; padding: 16px; background: #05070d; color: #f2f4f8; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+h1 { font: 500 18px system-ui, sans-serif; margin: 0 0 8px; }
+p { font: 14px/1.5 system-ui, sans-serif; color: #a9b4c6; margin: 0 0 12px; }
+#log { white-space: pre-wrap; overflow-wrap: anywhere; background: #0c1020; border: 1px solid #2a3040; border-radius: 10px; padding: 12px; }
+button { min-height: 44px; padding: 0 16px; margin: 12px 8px 0 0; border-radius: 10px; border: 1px solid #6ff2d2; background: #6ff2d2; color: #04201b; font: 500 15px system-ui, sans-serif; }
+canvas { width: 64px; height: 64px; border: 1px solid #2a3040; margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>Mirrorsea graphics check</h1>
+<p>This runs each graphics step one at a time and writes what happened below. If the page stops partway, the last line shows where. Press Copy and paste the result in the chat.</p>
+<div id="log">Starting...</div>
+<button id="copy" type="button">Copy results</button>
+<canvas id="c" width="64" height="64"></canvas>
+<script>
+(function () {
+  var logEl = document.getElementById('log'), lines = [];
+  function log(s) { lines.push(s); logEl.textContent = lines.join('\n'); try { localStorage.setItem('mirrorsea.diag', lines.join('\n')); } catch (e) {} }
+  document.getElementById('copy').addEventListener('click', function () {
+    var t = lines.join('\n'), b = this;
+    function done(ok) { b.textContent = ok ? 'Copied' : 'Select the text and copy it'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(false); });
+    else done(false);
+  });
+  var prev = null;
+  try { prev = localStorage.getItem('mirrorsea.diag'); } catch (e) {}
+  lines = [];
+  if (prev && !/ALL DONE/.test(prev)) log('Last time this check stopped here:\n---\n' + prev.split('\n').slice(-4).join('\n') + '\n---');
+  log('Browser: ' + navigator.userAgent);
+  log('Screen: ' + screen.width + ' x ' + screen.height + ' at ' + (window.devicePixelRatio || 1) + 'x');
+  var c = document.getElementById('c');
+  var gl = c.getContext('webgl', { antialias: false, alpha: false }) || c.getContext('experimental-webgl');
+  if (!gl) { log('WebGL: NOT AVAILABLE'); log('ALL DONE'); return; }
+  var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  log('Graphics: ' + (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)));
+  log('Fragment uniform vectors: ' + gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) + ', texture units: ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) +
+      ', highp: ' + (gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision > 0 ? 'yes' : 'NO'));
+  log('Parallel compile: ' + (gl.getExtension('KHR_parallel_shader_compile') ? 'yes' : 'no'));
+  c.addEventListener('webglcontextlost', function (e) { e.preventDefault(); log('!! The graphics context was LOST (the GPU gave up)'); });
+
+  var tiers = [['light', '#define MOBILE\n#define LITE\n'], ['phone', '#define MOBILE\n'], ['full', '']];
+  fetch('index.html?diag=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
+    var a = html.indexOf('<script id="frag"'), src = html.slice(html.indexOf('>', a) + 1, html.indexOf('<\/script>', a));
+    var bm = html.match(/var BUILD = '(\d+)'/); log('Visualizer build: ' + (bm ? bm[1] : '?'));
+    var i = 0;
+    function next() {
+      if (i >= tiers.length) { log('ALL DONE'); return; }
+      var t = tiers[i++];
+      log('[' + t[0] + '] compiling...');
+      setTimeout(function () {
+        var t0 = performance.now();
+        try {
+          var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, t[1] + src); gl.compileShader(fs);
+          if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { log('[' + t[0] + '] COMPILE FAILED: ' + gl.getShaderInfoLog(fs)); return setTimeout(next, 50); }
+          var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'); gl.compileShader(vs);
+          var pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr);
+          if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { log('[' + t[0] + '] LINK FAILED: ' + gl.getProgramInfoLog(pr)); return setTimeout(next, 50); }
+          var t1 = performance.now();
+          log('[' + t[0] + '] compiled in ' + Math.round(t1 - t0) + ' ms; drawing one small frame...');
+          setTimeout(function () {
+            var t2 = performance.now();
+            gl.useProgram(pr);
+            var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+            gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+            var u = function (n) { return gl.getUniformLocation(pr, n); };
+            gl.uniform2f(u('uRes'), 64, 64); gl.uniform1f(u('uFocal'), 1.45); gl.uniform1f(u('uFit'), 1);
+            gl.uniform3f(u('uCam'), 0, 1.9, 0); gl.uniform4f(u('uA'), 2.2, 0.5, 0.5, 1); gl.uniform4f(u('uB'), 1, 1, 0, 1);
+            gl.uniform4f(u('uC'), 0.02, 1, 0, 0); gl.uniform4f(u('uShape'), 1, 0, 0, 0); gl.uniform4f(u('uRidge'), 1, 1.15, 3.5, 7);
+            gl.viewport(0, 0, 64, 64); gl.drawArrays(gl.TRIANGLES, 0, 3);
+            var px = new Uint8Array(4); gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            log('[' + t[0] + '] frame drawn in ' + Math.round(performance.now() - t2) + ' ms (GL error ' + gl.getError() + ', pixel ' + px.join(',') + ')');
+            setTimeout(next, 50);
+          }, 50);
+        } catch (e) { log('[' + t[0] + '] ERROR: ' + (e.message || e)); setTimeout(next, 50); }
+      }, 50);
+    }
+    next();
+  }).catch(function (e) { log('Could not load index.html: ' + (e.message || e)); });
+})();
+</script>
+</body>
+</html>
