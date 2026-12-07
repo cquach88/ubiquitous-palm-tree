@@ -84,6 +84,7 @@ canvas { width: 64px; height: 64px; border: 1px solid #2a3040; margin-top: 12px;
   fetch('index.html?diag=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
     var a = html.indexOf('<script id="frag"'), src = html.slice(html.indexOf('>', a) + 1, html.indexOf('<\/script>', a));
     var b = html.indexOf('<script id="postFrag"'), post = html.slice(html.indexOf('>', b) + 1, html.indexOf('<\/script>', b));
+    var sq = html.indexOf('<script id="scopeFrag"'), scopeSrc = sq < 0 ? null : html.slice(html.indexOf('>', sq) + 1, html.indexOf('<\/script>', sq));
     var bm = html.match(/var BUILD = '(\d+)'/); log('Visualizer build: ' + (bm ? bm[1] : '?'));
     var am = html.indexOf('var ANALOG_GLSL = '), ae = html.indexOf(".join('\\n');", am), analog = '';
     try { analog = new Function('return ' + html.slice(am + 18, ae))().join('\n'); } catch (e) { log('(could not read the analog TV shader: ' + e.message + ')'); }
@@ -98,7 +99,7 @@ canvas { width: 64px; height: 64px; border: 1px solid #2a3040; margin-top: 12px;
       ['6 + mountains/orbs, no reflections', L + '#define T_NOREFL\n#define T_NOGLASSC\n#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
       ['7 + reflections', L + '#define T_NOGLASSC\n#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
       ['8 + glass C', L + '#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
-      ['9 + scope', L + '#define T_NOLOGO\n' + src, sceneUniforms],
+      ['9 scope layer (its own pass)', scopeSrc || 'precision highp float; void main(){ gl_FragColor = vec4(0.0); }', function (u) { gl.uniform2f(u('uRes'), 64, 64); gl.uniform1i(u('uWave'), 1); gl.uniform4f(u('uScope'), 1, 0, 0.1, 2); gl.uniform4f(u('uTrig'), 0.3, 0.2, 0.5, 3); }],
       ['10 + logo (light, complete)', L + src, sceneUniforms],
       ['11 phone version', '#define MOBILE\n' + src, sceneUniforms],
       ['12 full version', src, sceneUniforms]

@@ -910,11 +910,68 @@ vec3 render(vec3 ro, vec3 rd) {
   return renderHit(ro, rd, t, m, tmax, tw, HB) * gMul + gAdd;
 }
 
+uniform vec4 uScope;   // display (0 off, 1 over the scene, 2 on its own): the scope itself is its own shader, scopeFrag
+
+void main() {
+  vec2 uv = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;
+  vec3 ro = vec3(uCam.x, uCam.y, uCamZ);
+  float yaw = uLook.x, pitch = uLook.y, roll = uCam.z;
+  vec3 fw = normalize(vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)));
+  vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, rt);
+  rt = rt * cos(roll) + up * sin(roll);
+  up = cross(fw, rt);
+  vec3 rd = normalize(uv.x * rt + uv.y * up + uFocal * fw);
+
+  vec4 FL = vec4(0.0);
+#ifndef T_NOLOGO
+  if (uLogoA.x > 1.5) FL = logoAt(uv * uLogoB.z + uLogoB.xy * 0.5);
+#endif
+  vec3 col;
+  if (uScope.x > 1.5) {
+    col = vec3(0.0);                              // the scope on its own: no landscape to draw
+  } else {
+#ifdef T_SKYONLY
+    col = skyBase(rd);
+#else
+    col = render(ro, rd);
+#endif
+    col += uAur * 0.05 * uAudio.w * uC.w;
+  }
+
+  col = 1.0 - exp(-col * 1.3);
+  col = pow(col, vec3(0.4545));
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(lum), col, 1.15);
+  vec2 sc = gl_FragCoord.xy / uRes;
+  col *= 0.72 + 0.28 * pow(16.0 * sc.x * sc.y * (1.0 - sc.x) * (1.0 - sc.y), 0.18);
+  if (uLogoA.x > 1.5) {
+    col *= 0.5;                                   // dim the scene so the emblem reads
+    col = max(col * (1.0 - FL.w), min(FL.rgb, vec3(1.0))) + FL.rgb * 0.15 * (1.0 - FL.w);
+  }
+  col += (hash2(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+</script>
+
+<script id="scopeFrag" type="x-shader/x-fragment">
+// The scope layer, drawn over the finished scene as its own pass (it used to be part of the
+// landscape shader, which made that too big for iPhones to build).
+precision highp float;
+uniform vec2 uRes;
+uniform sampler2D uWave;
+uniform float uHistRow;
+uniform vec4 uScope;   // display (1 over the scene, 2 on its own), look, colour drift, input gain
+uniform vec4 uTrig;    // seed of the latest beat, seconds since it, kick envelope, beat count
+float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+float hash2(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
 /* ---------- Scope layer ----------
    Oscilloscope-style looks drawn from the live waveform (and its last 64 frames), plus
    looks that jump to a new graphic on every detected beat. */
-uniform vec4 uScope;   // display (0 off, 1 over the scene, 2 on its own), look, colour drift, input gain
-uniform vec4 uTrig;    // seed of the latest beat, seconds since it, kick envelope, beat count
 
 float wv(float x, float back) {                       // waveform at x (0 to 1), 'back' frames ago, about -1 to 1
   float row = mod(uHistRow - back + 64.0, 64.0);
@@ -1042,50 +1099,14 @@ vec4 scope(vec2 fc) {
 }
 
 void main() {
-  vec2 uv = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;
-  vec3 ro = vec3(uCam.x, uCam.y, uCamZ);
-  float yaw = uLook.x, pitch = uLook.y, roll = uCam.z;
-  vec3 fw = normalize(vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)));
-  vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
-  vec3 up = cross(fw, rt);
-  rt = rt * cos(roll) + up * sin(roll);
-  up = cross(fw, rt);
-  vec3 rd = normalize(uv.x * rt + uv.y * up + uFocal * fw);
-
-  vec4 FL = vec4(0.0);
-#ifndef T_NOLOGO
-  if (uLogoA.x > 1.5) FL = logoAt(uv * uLogoB.z + uLogoB.xy * 0.5);
-#endif
-#ifdef T_NOSCOPE
-  vec4 SC = vec4(0.0);
-#else
-  vec4 SC = uScope.x > 0.5 ? scope(gl_FragCoord.xy) : vec4(0.0);
-#endif
-  vec3 col;
-  if (uScope.x > 1.5) {
-    col = SC.rgb * 1.5;                           // the scope on its own: no landscape to draw
-  } else {
-#ifdef T_SKYONLY
-    col = skyBase(rd);
-#else
-    col = render(ro, rd);
-#endif
-    col += uAur * 0.05 * uAudio.w * uC.w;
-    col = mix(col, SC.rgb * 2.0, SC.a * 0.5) + SC.rgb * 0.7;
-  }
-
-  col = 1.0 - exp(-col * 1.3);
-  col = pow(col, vec3(0.4545));
-  float lum = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(lum), col, 1.15);
-  vec2 sc = gl_FragCoord.xy / uRes;
-  col *= 0.72 + 0.28 * pow(16.0 * sc.x * sc.y * (1.0 - sc.x) * (1.0 - sc.y), 0.18);
-  if (uLogoA.x > 1.5) {
-    col *= 0.5;                                   // dim the scene so the emblem reads
-    col = max(col * (1.0 - FL.w), min(FL.rgb, vec3(1.0))) + FL.rgb * 0.15 * (1.0 - FL.w);
-  }
-  col += (hash2(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  vec4 SC = scope(gl_FragCoord.xy);
+  bool alone = uScope.x > 1.5;
+  vec3 c = 1.0 - exp(-SC.rgb * (alone ? 2.0 : 1.7));   // the scene's tone curve
+  c = pow(c, vec3(0.4545));
+  // blended as: this + scene * (1 - alpha); alpha follows the trace's own brightness, so the
+  // glow replaces the scene under it instead of piling on top of it and turning white
+  float a = max(max(c.r, max(c.g, c.b)), SC.a * 0.5);
+  gl_FragColor = vec4(c, alone ? 1.0 : a);
 }
 </script>
 
@@ -1210,23 +1231,30 @@ function mirrorseaBoot() {
   // Startup guard: the tier being tried is noted before compiling and cleared once frames
   // are drawing. If it is still noted at the next load, that attempt froze or crashed the
   // page, so this load steps down to a lighter tier. ?lite in the address forces light mode.
+  // A device that could not run a tier gets a cap (mirrorsea.maxTier) so later loads start
+  // at a tier it can run; the Quality button clears it to try again.
   var TIERS = ['full', 'phone', 'light'];
-  var liteMode = false, guardNote = '';
+  var liteMode = false, guardNote = '', capTier = null;
   try {
-    if (/[?&]lite\b/.test(location.search)) localStorage.setItem('mirrorsea.lite', '1');
-    if (/[?&]full\b/.test(location.search)) { localStorage.removeItem('mirrorsea.lite'); localStorage.removeItem('mirrorsea.trying'); }
-    liteMode = localStorage.getItem('mirrorsea.lite') === '1';
+    localStorage.removeItem('mirrorsea.lite');          // (older builds' light mode flag)
+    if (/[?&]lite\b/.test(location.search)) localStorage.setItem('mirrorsea.maxTier', 'light');
+    if (/[?&]full\b/.test(location.search)) { localStorage.removeItem('mirrorsea.maxTier'); localStorage.removeItem('mirrorsea.trying'); }
+    capTier = localStorage.getItem('mirrorsea.maxTier');
+    if (TIERS.indexOf(capTier) < 0) capTier = null;
   } catch (e) {}
-  var shaderTier = liteMode ? 'light' : touch ? 'phone' : 'full';
+  var shaderTier = touch ? 'phone' : 'full';
+  if (capTier && TIERS.indexOf(capTier) > TIERS.indexOf(shaderTier)) shaderTier = capTier;
+  function capAt(t) { try { localStorage.setItem('mirrorsea.maxTier', t); } catch (e) {} }
   try {
     var tried = localStorage.getItem('mirrorsea.trying');
     if (tried && TIERS.indexOf(tried) >= 0 && TIERS.indexOf(tried) >= TIERS.indexOf(shaderTier) && tried !== 'light') {
       shaderTier = TIERS[TIERS.indexOf(tried) + 1];
-      if (shaderTier === 'light') { liteMode = true; localStorage.setItem('mirrorsea.lite', '1'); }
-      guardNote = 'The last start did not finish, so this one uses a lighter version of the graphics.';
+      capAt(shaderTier);
+      guardNote = 'The last start did not finish, so this one uses a simpler version of the graphics.';
     }
     localStorage.setItem('mirrorsea.trying', shaderTier);
   } catch (e) {}
+  liteMode = shaderTier !== (touch ? 'phone' : 'full');
   function buildProg(tier) {
     var defs = tier === 'light' ? '#define MOBILE\n#define LITE\n' : tier === 'phone' ? '#define MOBILE\n' : '';
     var pr = gl.createProgram();
@@ -1252,15 +1280,22 @@ function mirrorseaBoot() {
   setStatus(guardNote || 'Pick a music source. The mic works on any phone or computer.');
   // If the device drops the graphics context (iPhones do this when a frame takes too long),
   // reload once in light mode instead of leaving a blank screen.
+  // A tier the device cannot draw (its graphics compiler rejects it at the first draw, as
+  // iPhones did with the old combined shader) or that makes it drop the context: step down
+  // one tier and reload.
+  function stepDown(why) {
+    if (shaderTier === 'light') {
+      fail(why + ' Even the simplest version did not work. Please open diag.html (the graphics check) and send its results.');
+      return;
+    }
+    capAt(TIERS[TIERS.indexOf(shaderTier) + 1]);
+    try { localStorage.removeItem('mirrorsea.trying'); } catch (e) {}
+    fail(why + ' Restarting with a simpler version...');
+    setTimeout(function () { location.reload(); }, 1200);
+  }
   canvas.addEventListener('webglcontextlost', function (e) {
     e.preventDefault();
-    if (shaderTier !== 'light') {
-      try { localStorage.setItem('mirrorsea.lite', '1'); } catch (er) {}
-      fail('The graphics chip stopped responding. Restarting in light mode...');
-      setTimeout(function () { location.reload(); }, 1200);
-    } else {
-      fail('The graphics chip stopped responding, even in light mode. Close other apps and tabs, then reload this page.');
-    }
+    stepDown('The graphics chip stopped responding.');
   });
   gl.useProgram(prog);
   var buf = gl.createBuffer();
@@ -1268,11 +1303,24 @@ function mirrorseaBoot() {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   var loc = gl.getAttribLocation(prog, 'p');
 
+  // the scope layer's own shader (if this device cannot build or draw it, only the scope is lost)
+  var scopeProg = null, SU = {}, scopeBroken = false, scopeChecks = 0;
+  try {
+    scopeProg = gl.createProgram();
+    gl.attachShader(scopeProg, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(scopeProg, compile(gl.FRAGMENT_SHADER, $('scopeFrag').textContent));
+    gl.bindAttribLocation(scopeProg, loc, 'p');
+    gl.linkProgram(scopeProg);
+    if (!gl.getProgramParameter(scopeProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(scopeProg) || 'link failed');
+    ['uRes', 'uWave', 'uHistRow', 'uScope', 'uTrig'].forEach(function (n) { SU[n] = gl.getUniformLocation(scopeProg, n); });
+    gl.useProgram(scopeProg); gl.uniform1i(SU.uWave, 1); gl.useProgram(prog);
+  } catch (e) { scopeProg = null; scopeBroken = true; }
+
   /* ---------- Analog TV ----------
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '33';                                    // shown in Info, to check which version is running
+  var BUILD = '34';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1346,7 +1394,7 @@ function mirrorseaBoot() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -2332,9 +2380,10 @@ function mirrorseaBoot() {
       }
     }
     var lookIx = scopeLook === SCOPE_LOOKS.length - 1 ? randLook : scopeLook;
-    gl.uniform4f(U.uScope, SCOPE_SHOW.indexOf(scopeShow), lookIx, time * 0.03 + beatEnv * 0.05,
-      Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08))));
-    gl.uniform4f(U.uTrig, trigSeed, time - trigAt, beatEnv, trigCount);
+    var scopeOn = scopeShow !== 'off' && !scopeBroken;
+    var sc4 = [scopeOn ? SCOPE_SHOW.indexOf(scopeShow) : 0, lookIx, time * 0.03 + beatEnv * 0.05,
+      Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08)))];
+    gl.uniform4f(U.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
     glitch *= Math.exp(-dt * 7);
     var lmode = !logoReady ? 0 : /sky$/.test(logoMode) ? 1 : /front$/.test(logoMode) ? 2 : 0;
     gl.uniform4f(U.uD, P[41], P[42], P[43], P[44]);
@@ -2371,7 +2420,27 @@ function mirrorseaBoot() {
     histRow = (histRow + 1) % 64;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, histRow, 256, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, waveTex);
     gl.uniform1f(U.uHistRow, histRow);
+    var checkDraw = framesDrawn <= 4;                 // the first frames: did the device draw it?
+    if (checkDraw) while (gl.getError()) {}
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (checkDraw && gl.getError() === gl.INVALID_OPERATION) { stepDown('This device could not draw this version of the graphics.'); return; }
+    if (scopeOn) {
+      gl.useProgram(scopeProg);
+      gl.uniform2f(SU.uRes, rw, rh);
+      gl.uniform1f(SU.uHistRow, histRow);
+      gl.uniform4f(SU.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
+      gl.uniform4f(SU.uTrig, trigSeed, time - trigAt, beatEnv, trigCount);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      var checkScope = scopeChecks++ < 3;
+      if (checkScope) while (gl.getError()) {}
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+      if (checkScope && gl.getError() === gl.INVALID_OPERATION) {
+        scopeBroken = true; scopeShow = 'off'; showScope();
+        setStatus('This device could not draw the scope looks, so the scope is off.');
+      }
+      gl.useProgram(prog);
+    }
     if (useFbo) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -2764,7 +2833,7 @@ function mirrorseaBoot() {
       'Stutters: ' + stutterTimes.length + ' in the last minute\n' +
       'Screen: ' + stage.clientWidth + ' x ' + stage.clientHeight + ' at ' + (window.devicePixelRatio || 1) + 'x, ' + br + '\n' +
       'Kicks detected: ' + kickD.count + (pulseMode === 'tempo' ? ' (rings follow the tempo)' : '') + '\n' +
-      'Shader: ' + shaderTier + (shaderTier === 'light' ? ' (glass shapes and water ridges off; Quality button resets)' : '') + '\n' +
+      'Shader: ' + shaderTier + (liteMode ? ' (capped for this device; the Quality button tries the normal one again)' : '') + (scopeBroken ? ', scope unavailable' : '') + '\n' +
       'Scene: ' + SCENES[sceneIx].name + ', ' + LOGO_LABEL[logoMode] + (hydraOn ? ', Hydra on (' + WHERE_LABEL[hydraWhere].replace('Shows on: ', '') + ')' : '') + '\n' +
       'Drawing ' + rw + ' x ' + rh + ' of ' + sw + ' x ' + sh + ' (' + pct + '% of the pixels)' + (useFbo && rw < canvas.width ? ', sharpened up to full size' : '') + '\n' +
       QLABEL[quality] + (adv ? '\n\n' + adv : '');
@@ -2793,13 +2862,13 @@ function mirrorseaBoot() {
     }
   });
   $('infoBtn').addEventListener('click', function () { toggleInfo(); });
-  if (liteMode) setStatus('Light mode: this device\u2019s graphics stopped responding before, so glass shapes and water ridges are off. Tap the Quality button to try the full version again.');
+  if (liteMode && !guardNote) setStatus('Simpler graphics: this device could not run the ' + (touch ? 'phone' : 'full') + ' version' + (shaderTier === 'light' ? ', so glass shapes and water ridges are off' : '') + '. Tap Quality to try it again.');
   if (softwareGpu || lowPowerGpu) { toggleInfo(true); setStatus(softwareGpu ? 'Running without your graphics card, so it will be slow. See the box at the top right.' : 'Running on the low-power graphics chip. See the box at the top right.'); }
   function showQuality() { $('qualBtn').textContent = QLABEL[quality]; }
   showQuality();
   $('qualBtn').addEventListener('click', function () {
-    if (liteMode) {                                   // leave light mode: try the normal shader again
-      try { localStorage.removeItem('mirrorsea.lite'); } catch (e) {}
+    if (liteMode) {                                   // lift the cap: try the normal shader again
+      try { localStorage.removeItem('mirrorsea.maxTier'); } catch (e) {}
       location.reload(); return;
     }
     quality = QUALITIES[(QUALITIES.indexOf(quality) + 1) % QUALITIES.length];
