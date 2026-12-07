@@ -249,6 +249,7 @@ body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
       <button id="qualBtn" type="button">Quality: Auto</button>
       <button id="fullBtn" type="button">Full screen</button>
       <button id="hydraBtn" type="button">Hydra</button>
+      <button id="shapeBtn" type="button" title="Round orbs, or the prismatic glass shapes (O)">Objects: Glass shapes</button>
       <button id="ridgeBtn" type="button" title="Spectrum ridges on the water (R)">Ridges: On</button>
       <button id="presetBtn" type="button" title="Save and recall your favorite looks (P)">Presets</button>
       <button id="infoBtn" type="button">Info</button>
@@ -276,7 +277,7 @@ body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
     </div>
     <textarea id="hydraCode" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Hydra code"></textarea>
     <div id="hydraMsg" role="status" aria-live="polite"></div>
-    <div class="hp-foot">s0 is the visualizer's picture. Music: kick, bass, mid, treb, energy (0 to 1), beatPhase; bpm follows the song.
+    <div class="hp-foot">s0 is the visualizer's picture. Music (0 to 1): kick, snare, hat, bass, mid, treb, b0 to b3 (sub, low mids, high mids, treble), fft[0] to fft[63], energy, beatPhase; bpm follows the song.
 Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or hides this panel. Capture device: video from a capture adapter or camera as s1.
 <a href="https://hydra.ojack.xyz" target="_blank" rel="noopener">Hydra</a> by Olivia Jack and contributors, AGPL-3.0 (<a href="vendor/hydra/LICENSE" target="_blank">license</a>). Visualizer source: <a href="https://github.com/cquach88/ubiquitous-palm-tree/tree/claude/inspiring-ritchie-6txz4w/visualizer" target="_blank" rel="noopener">GitHub</a>.</div>
   </div>
@@ -288,7 +289,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
       <button id="presetClose" type="button" aria-label="Close presets">Close</button>
     </div>
     <ul id="presetList"></ul>
-    <div class="hp-foot">A preset keeps the scene, logo, scope and look, analog TV, ridges, pulse, sensitivity, auto scene changes, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
+    <div class="hp-foot">A preset keeps the scene, logo, scope and look, analog TV, objects, ridges, pulse, sensitivity, auto scene changes, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
 <span class="row"><button id="presetExport" type="button">Export</button><button id="presetImport" type="button">Import</button></span><input id="presetFile" type="file" accept="application/json,.json" hidden></div>
   </div>
   <button id="showUi" type="button">Show controls</button>
@@ -307,6 +308,7 @@ uniform vec4 uHit;              // snare pulse, hi-hat pulse, (unused), (unused)
 uniform vec4 uRingPos, uRingAmp; // the last four kick rings: distance ahead of the camera, brightness
 uniform vec4 uBand;             // levels of four frequency ranges: sub/bass, low mids, high mids, treble
 uniform vec4 uOrbLv;            // the same four levels, eased slowly, for the orbs' gentle swell
+uniform vec4 uShape;            // glass shapes: amount (0 = round orbs, 1 = the ten prismatic shapes)
 uniform vec4 uRidge;            // water ridges: amount, row spacing, live distance, half width
 uniform float uHalfAz;          // half of the horizontal field of view, in radians
 uniform sampler2D uSpec, uWave; // spectrum (row 0 live, rows 1 to 64 the water ridges' history); waveform: 256 samples x 64 rows
@@ -526,10 +528,62 @@ vec4 nearSphere(vec3 p) {
   vec4 a = sphereAt(fi), b = sphereAt(nb);
   return (length(p - a.xyz) - a.w < length(p - b.xyz) - b.w) ? a : b;
 }
+// The prismatic glass shapes (from the asset pack): each orb can become one of ten solids,
+// rebuilt here as exact distance functions with the models' own proportions (longest side
+// 2 units, centered): sphere, beveled cube, torus, square pyramid, cylinder, cone, capsule,
+// tetrahedron, octahedron and triangular prism. Each turns slowly; nothing moves on the beat.
+float sdPyr(vec3 p, float h) {                     // square pyramid, base side 1 at y = 0, height h
+  float m2 = h * h + 0.25;
+  p.xz = abs(p.xz);
+  p.xz = (p.z > p.x) ? p.zx : p.xz;
+  p.xz -= 0.5;
+  vec3 q = vec3(p.z, h * p.y - 0.5 * p.x, h * p.x + 0.5 * p.y);
+  float s = max(-q.x, 0.0);
+  float t = clamp((q.y - 0.5 * p.z) / (m2 + 0.25), 0.0, 1.0);
+  float a = m2 * (q.x + s) * (q.x + s) + q.y * q.y;
+  float b = m2 * (q.x + 0.5 * t) * (q.x + 0.5 * t) + (q.y - m2 * t) * (q.y - m2 * t);
+  float d2 = min(q.y, -q.x * m2 - q.y * 0.5) > 0.0 ? 0.0 : min(a, b);
+  return sqrt((d2 + q.z * q.z) / m2) * sign(max(q.z, -p.y));
+}
+float sdShape(vec3 q, float k) {
+  if (k < 0.5) return length(q) - 1.0;                                            // sphere
+  if (k < 1.5) { vec3 d = abs(q) - 0.88; return length(max(d, 0.0)) + min(max(d.x, max(d.y, d.z)), 0.0) - 0.12; }   // beveled cube
+  if (k < 2.5) return length(vec2(length(q.xz) - 0.72, q.y)) - 0.28;              // torus
+  if (k < 3.5) return sdPyr((q + vec3(0.0, 0.95, 0.0)) * 0.5, 0.95) * 2.0 - 0.02; // square pyramid
+  if (k < 4.5) { vec2 d = abs(vec2(length(q.xz), q.y)) - vec2(0.67, 0.97); return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - 0.03; }   // cylinder
+  if (k < 5.5) {                                                                 // cone
+    vec2 c = vec2(length(q.xz), q.y), k1 = vec2(0.02, 1.0), k2 = vec2(-0.92, 2.0);
+    vec2 ca = vec2(c.x - min(c.x, c.y < 0.0 ? 0.94 : 0.02), abs(c.y) - 1.0);
+    vec2 cb = c - k1 + k2 * clamp(dot(k1 - c, k2) / dot(k2, k2), 0.0, 1.0);
+    return ((cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0) * sqrt(min(dot(ca, ca), dot(cb, cb)));
+  }
+  if (k < 6.5) { q.y -= clamp(q.y, -0.533, 0.533); return length(q) - 0.467; }   // capsule
+  if (k < 7.5) return (max(max(-q.x - q.y - q.z, q.x + q.y - q.z), max(-q.x + q.y + q.z, q.x - q.y + q.z)) - 0.6) * 0.57735 - 0.02;   // tetrahedron
+  if (k < 8.5) return (dot(abs(q), vec3(1.2903, 1.0, 1.2903)) - 1.0) * 0.4806;   // octahedron, taller than wide
+  q.y += 0.289;                                                                  // triangular prism
+  return max(abs(q.z) - 0.557, max(abs(q.x) * 0.866025 + q.y * 0.5, -q.y) - 0.577);
+}
+float shapeKind(float id) { return mod(id * 7.0, 10.0); }   // all ten in turn, never two alike in a row
+vec3 shapeSpace(vec3 p, vec4 s, float id) {          // world point -> the shape's own turning frame
+  vec3 q = p - s.xyz;
+  float a = uTime * (0.18 + 0.1 * hash1(id)) + id * 1.7, b = 0.45 * sin(uTime * 0.13 + id * 2.3) + id;
+  float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
+  q.xz = vec2(ca * q.x - sa * q.z, sa * q.x + ca * q.z);
+  q.yz = vec2(cb * q.y - sb * q.z, sb * q.y + cb * q.z);
+  return q;
+}
+float sdOrb(vec3 p, vec4 s) {
+  float ds = length(p - s.xyz) - s.w;
+  if (uShape.x < 0.01) return ds;
+  float sc = s.w * 1.15;
+  if (ds > s.w * 0.9 + 0.4) return ds - s.w * 0.9;  // far away: a cheap bound is enough
+  float id = floor(s.z / SL);
+  float dk = sdShape(shapeSpace(p, s, id) / sc, shapeKind(id)) * sc;
+  return mix(ds, dk, uShape.x);
+}
 float sdSpheres(vec3 p) {
   if (uB.y < 0.01) return 1e5;
-  vec4 s = nearSphere(p);
-  return length(p - s.xyz) - s.w;
+  return sdOrb(p, nearSphere(p));
 }
 
 // The 3D C: the emblem inflated into a rounded, domed solid (every stroke curves like the
@@ -631,6 +685,9 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     if (m > 3.5) {
       n = orbCNormal(p);
       s = vec4(0.0, 0.0, 17.0, 1.0);
+    } else if (uShape.x > 0.01) {
+      vec2 e = vec2(0.004, -0.004);
+      n = normalize(e.xyy * sdOrb(p + e.xyy, s) + e.yyx * sdOrb(p + e.yyx, s) + e.yxy * sdOrb(p + e.yxy, s) + e.xxx * sdOrb(p + e.xxx, s));
     } else {
       n = normalize(p - s.xyz);
     }
@@ -641,16 +698,41 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     float ndv = max(dot(n, -rd), 0.0);
     float rim = pow(1.0 - ndv, 3.0);
     vec3 chrome = env * uSphTint + uAur * rim * (0.15 + 0.9 * uAudio.w);
-    float gm = m > 3.5 ? max(uD.x, uOrbC2.z) : uD.x;   // the glass C variant is always glass
+    float disp = m > 3.5 ? 0.0 : uShape.x;            // the glass shapes split light into a spectrum
+    float gm = m > 3.5 ? max(uD.x, uOrbC2.z) : max(uD.x, disp);   // the glass C variant is always glass
     vec2 huv = m > 3.5 ? orbCUV(p) : vec2(atan(n.x, n.z) * 0.159 + 0.5 + uTime * 0.02, n.y * 0.5 + 0.5);
     if (gm < 0.01) return hydraPaint(chrome, huv);
     // glass bubble: see-through, a thin bright outline, iridescent sheen toward the edge
     vec3 tr = refract(rd, n, 0.7);
     vec3 through = tr.y > 0.0 ? skyBase(tr) : mix(uWater, hazeCol(tr), 0.5);
+    if (disp > 0.01) {
+      // Solid prismatic glass: follow the light through the shape. It bends in at the front,
+      // crosses the inside to the back face, and bends out there, red, green and blue by
+      // different amounts (exaggerated, like the models' material), so faces show the
+      // world flipped and split into rainbows; where it cannot get out it reflects inside.
+      vec3 ti = refract(rd, n, 0.67), pi = p + ti * 0.02;
+      for (int j = 0; j < 14; j++) {
+        float di = -sdOrb(pi, s);
+        if (di < 0.002) break;
+        pi += ti * max(di, 0.01);
+      }
+      vec2 e2 = vec2(0.004, -0.004);
+      vec3 nb = normalize(e2.xyy * sdOrb(pi + e2.xyy, s) + e2.yyx * sdOrb(pi + e2.yyx, s) + e2.yxy * sdOrb(pi + e2.yxy, s) + e2.xxx * sdOrb(pi + e2.xxx, s));
+      vec3 oR = refract(ti, -nb, 1.38), oG = refract(ti, -nb, 1.49), oB = refract(ti, -nb, 1.62);
+      vec3 tirD = reflect(ti, -nb);
+      oR = dot(oR, oR) < 0.01 ? tirD : oR; oG = dot(oG, oG) < 0.01 ? tirD : oG; oB = dot(oB, oB) < 0.01 ? tirD : oB;
+      vec3 spl = vec3((oR.y > 0.0 ? skyBase(oR) : mix(uWater, hazeCol(oR), 0.5)).r,
+                      (oG.y > 0.0 ? skyBase(oG) : mix(uWater, hazeCol(oG), 0.5)).g,
+                      (oB.y > 0.0 ? skyBase(oB) : mix(uWater, hazeCol(oB), 0.5)).b);
+      // brighter where the colors pull apart the most, so the rainbow reads as light
+      float sep = length(oR - oB);
+      spl *= 1.05 + 1.2 * smoothstep(0.05, 0.4, sep);
+      through = mix(through, spl, disp);
+    }
     float Fg = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
     vec3 irid = prism(dot(n, vec3(0.3, 0.8, 0.2)) * 0.8 + uTime * 0.05 + s.z * 0.013) * smoothstep(0.45, 1.0, 1.0 - ndv);
     float rimLine = exp(-pow((ndv - 0.07) / 0.045, 2.0));
-    vec3 glass = through * 0.8 + env * Fg + irid * (0.7 + 1.6 * uAudio.w) + vec3(rimLine) * 1.3;
+    vec3 glass = through * mix(0.8, 1.0, disp) + env * Fg + irid * (0.7 + 1.6 * uAudio.w) * (1.0 - 0.7 * disp) + vec3(rimLine) * 1.3 * (1.0 - 0.6 * disp);
     return hydraPaint(mix(chrome, glass, gm), huv);
   }
   return vec3(0.0);                               // (no other surfaces)
@@ -660,36 +742,36 @@ float waveH(vec2 q, vec3 a) {
   return noise(q) * a.x + noise(q * 0.23 + 7.0) * a.y + noise(q * 3.3 + 3.0) * a.z;
 }
 
-// Water ridges: rows of spectrum lines standing on the water, like a ridge plot. Bass is in
-// the middle, treble toward the sides. Each row is fixed to the water and keeps the spectrum
-// it had when it came within uRidge.z of the camera (rows farther out show the live
-// spectrum), so the ridges flow toward you as you fly and never slide across the water.
-float ridgeH(float j, float u, float zRel) {
-  float row = zRel > uRidge.z ? 0.5 : 1.5 + mod(j, 64.0);
+// Water ridges: rows of spectrum lines standing on the water, like the Ridges scope look.
+// Bass is in the middle, treble toward the sides. About 60 times a second the newest
+// spectrum starts a row just in front of the camera and the older rows sweep out across
+// the water, so the ridges race away with the music. uRidge.z: the newest row of the
+// history (whole part) plus how far the rows have moved toward the next step (fraction).
+float ridgeH(float k, float u) {
+  float row = 1.5 + mod(floor(uRidge.z) - k + 64.0, 64.0);
   float y = row / 65.0, x = 0.02 + u * 0.8;   // three taps, so each ridge is a smooth curve
   float s = texture2D(uSpec, vec2(x, y)).r * 0.5 + (texture2D(uSpec, vec2(x - 0.03, y)).r + texture2D(uSpec, vec2(x + 0.03, y)).r) * 0.25;
   return (0.03 + 1.0 * s * s) * (1.0 - smoothstep(0.6, 1.0, u));
 }
 vec3 waterRidges(vec3 ro, vec3 rd, float tw, vec3 col) {
   if (uRidge.x < 0.01 || rd.z < 0.02) return col;
-  float S = uRidge.y;
-  float j = floor(ro.z / S) + 1.0;
-  for (int k = 0; k < 44; k++) {
-    float tp = (j * S - ro.z) / rd.z;           // where the ray crosses this row's upright plane
+  float S = uRidge.y, f = fract(uRidge.z);
+  for (int i = 0; i < 44; i++) {
+    float k = float(i);
+    float tp = (2.5 + (k + f) * S) / rd.z;      // where the ray crosses this row's upright plane
     if (tp > tw) break;                         // the water is hit first: nothing further is seen
     vec3 p = ro + rd * tp;
     float u = abs(p.x) / uRidge.w;
     if (u < 1.0) {
-      float h = ridgeH(j, u, j * S - uCamZ);
+      float h = ridgeH(k, u) * smoothstep(0.0, 1.5, k + f);   // the newest row rises in, no pop
       if (p.y < h) {                            // the ray passes under this ridge's crest: it is seen
         float w = 0.0045 * tp + 0.012;          // line thickness, about the same on screen near and far
         float ln = smoothstep(w, w * 0.3, h - p.y);
         vec3 hue = mix(mix(uAur, uSunCol, u), prism(u * 0.8 + uTime * 0.05) * 1.1, uD.z);
         vec3 c = mix(col * 0.55, hue * (1.1 + 1.6 * h), ln);
-        return mix(col, c, uRidge.x * smoothstep(3.0, 7.0, tp) * (1.0 - smoothstep(28.0, 46.0, tp)));
+        return mix(col, c, uRidge.x * smoothstep(2.5, 5.0, tp) * (1.0 - smoothstep(28.0, 46.0, tp)));
       }
     }
-    j += 1.0;
   }
   return col;
 }
@@ -1087,7 +1169,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '29';                                    // shown in Info, to check which version is running
+  var BUILD = '30';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1161,7 +1243,7 @@ void main() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uTrig', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -1181,7 +1263,7 @@ void main() {
   for (var wi = 0; wi < 256; wi++) waveF[wi] = 128;
   makeTex(0, 64);
   // rows 1 to 64 of the spectrum texture hold the water ridges' history
-  var ridgeOn = true, ridgeAmt = 1, ridgeLast = null, RIDGE_S = 1.15, RIDGE_LIVE = 24;
+  var ridgeOn = true, ridgeAmt = 1, ridgeNewest = 0, ridgeClock = 0, RIDGE_S = 1.15, RIDGE_RATE = 60;   // rows per second
   try { if (localStorage.getItem('mirrorsea.ridges') === 'off') { ridgeOn = false; ridgeAmt = 0; } } catch (e) {}
   gl.activeTexture(gl.TEXTURE0);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 64, 65, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(64 * 65));
@@ -2013,7 +2095,8 @@ void main() {
   var ringNext = 0, ringGaps = [], ringLastKick = -10, ringPeriod = 0.5, ringSpeed = 68;
   function ringAmp(rg, period) { return rg.age > 20 ? 0 : rg.str * Math.exp(-rg.age / period * 0.85); }
   document.addEventListener('visibilitychange', function () { skipFrame = true; });
-  var camEnergy = 0.5, orbLv = [0.5, 0.5, 0.5, 0.5];
+  var camEnergy = 0.5, orbLv = [0.5, 0.5, 0.5, 0.5], shapesOn = true, shapeAmt = 1;
+  try { if (localStorage.getItem('mirrorsea.shapes') === 'off') { shapesOn = false; shapeAmt = 0; } } catch (e) {}
   var tPrev = 0, time = 0, camZ = 0, vel = 2.6, sdt = 1 / 60, frozen = false, meterTick = 0;
   var meterBars = $('meter').children;
   function frame(now) {
@@ -2116,6 +2199,8 @@ void main() {
     gl.uniform4f(U.uBand, band4[0], band4[1], band4[2], band4[3]);
     for (var oq = 0; oq < 4; oq++) orbLv[oq] += (band4[oq] - orbLv[oq]) * Math.min(1, dt * 2.5);
     gl.uniform4f(U.uOrbLv, orbLv[0], orbLv[1], orbLv[2], orbLv[3]);
+    shapeAmt += ((shapesOn ? 1 : 0) - shapeAmt) * Math.min(1, dt * 1.5);   // orbs morph into the shapes and back
+    gl.uniform4f(U.uShape, shapeAmt < 0.005 ? 0 : shapeAmt, 0, 0, 0);
     gl.uniform3f(U.uSkyTop, P[0], P[1], P[2]);
     gl.uniform3f(U.uSkyHor, P[3], P[4], P[5]);
     gl.uniform3f(U.uSunCol, P[6], P[7], P[8]);
@@ -2168,12 +2253,14 @@ void main() {
 
     gl.activeTexture(gl.TEXTURE0);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex);
-    // stamp the spectrum into each water ridge row as it comes within RIDGE_LIVE of the camera
-    var rj = Math.floor((camZ + RIDGE_LIVE) / RIDGE_S);
-    if (ridgeLast === null || rj - ridgeLast > 64 || rj < ridgeLast) ridgeLast = rj - 64;
-    for (; ridgeLast < rj; ) { ridgeLast++; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1 + ((ridgeLast % 64) + 64) % 64, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex); }
+    // water ridges: a new row of spectrum RIDGE_RATE times a second, whatever the frame rate
+    ridgeClock += dt * RIDGE_RATE;
+    for (var rs = 0; ridgeClock >= 1; rs++) {
+      ridgeClock -= 1;
+      if (rs < 8) { ridgeNewest = (ridgeNewest + 1) % 64; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1 + ridgeNewest, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex); }
+    }
     ridgeAmt += ((ridgeOn ? 1 : 0) - ridgeAmt) * Math.min(1, dt * 2);
-    gl.uniform4f(U.uRidge, ridgeAmt, RIDGE_S, RIDGE_LIVE, 7.0);
+    gl.uniform4f(U.uRidge, ridgeAmt, RIDGE_S, ridgeNewest + Math.min(ridgeClock, 0.999), 7.0);
     gl.activeTexture(gl.TEXTURE1);
     histRow = (histRow + 1) % 64;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, histRow, 256, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, waveTex);
@@ -2219,27 +2306,27 @@ void main() {
   var HYDRA_HEAD = '// Hydra over the visualizer. s0 = its picture. Ctrl+Enter to run.\n';
   var HYDRA_PRESETS = [
     ['Kaleidoscope',
-     'src(s0)\n  .kaleid(() => 4 + Math.round(kick * 4))\n  .modulate(osc(8, 0.05), () => 0.01 + kick * 0.04)\n  .out()'],
+     'src(s0)\n  .kaleid(() => 3 + Math.round(bass * 5))\n  .rotate(() => time * 0.05 + snare * 0.4)\n  .modulate(osc(8, 0.05), () => 0.01 + kick * 0.07)\n  .saturate(() => 1 + treb * 1.2)\n  .out()'],
     ['Echo trails',
-     'src(s0)\n  .blend(src(o0).scale(() => 1.012 + kick * 0.03).rotate(0.002), 0.82)\n  .out()'],
+     'src(s0)\n  .blend(src(o0).scale(() => 1.01 + kick * 0.06).rotate(() => 0.002 + snare * 0.03), () => 0.65 + mid * 0.25)\n  .hue(() => hat * 0.15)\n  .out()'],
     ['Liquid warp',
-     'src(s0)\n  .modulate(noise(2.5, 0.15), () => 0.015 + bass * 0.03 + kick * 0.05)\n  .saturate(1.3)\n  .out()'],
+     'src(s0)\n  .modulate(noise(() => 2 + mid * 4, 0.15), () => 0.01 + bass * 0.05 + kick * 0.06)\n  .saturate(() => 1.1 + treb)\n  .out()'],
     ['Pixel crunch',
-     'src(s0)\n  .pixelate(() => 160 - kick * 110, () => 90 - kick * 62)\n  .out()'],
+     'src(s0)\n  .pixelate(() => 180 - kick * 130 - snare * 30, () => 100 - kick * 72 - snare * 16)\n  .contrast(() => 1 + hat * 0.6)\n  .out()'],
     ['Neon edges',
-     'src(s0)\n  .diff(src(s0).scale(1.012))\n  .color(4.5, 4.5, 4.5)\n  .saturate(2.8)\n  .add(src(s0).color(0.6, 0.6, 0.66), 1)\n  .brightness(() => kick * 0.25)\n  .out()'],
+     'src(s0)\n  .diff(src(s0).scale(() => 1.008 + bass * 0.01))\n  .color(4.5, 4.5, 4.5)\n  .saturate(() => 2 + treb * 2)\n  .add(src(s0).color(0.6, 0.6, 0.66), 1)\n  .brightness(() => kick * 0.25 + hat * 0.12)\n  .out()'],
     ['Glitch slices',
-     'src(s0)\n  .modulateScrollX(osc(40, 0).thresh(0.5).rotate(Math.PI / 2), () => kick * 0.12)\n  .out()'],
+     'src(s0)\n  .modulateScrollX(osc(40, 0).thresh(0.5).rotate(Math.PI / 2), () => kick * 0.15 + snare * 0.1)\n  .modulateScrollY(osc(30, 0).thresh(0.6), () => hat * 0.04)\n  .out()'],
     ['Rings (for objects)',
-     'osc(() => 20 + kick * 30, 0.1, 1.2)\n  .kaleid(5)\n  .modulate(noise(3), 0.1)\n  .out()'],
+     'osc(() => 15 + bass * 40, 0.1, () => 0.8 + treb)\n  .kaleid(() => 4 + Math.round(mid * 4))\n  .modulate(noise(3), () => 0.05 + kick * 0.2)\n  .out()'],
     ['Noise flow (for objects)',
-     'noise(4, 0.2)\n  .color(0.6, 0.3, 1)\n  .modulate(osc(3), () => 0.1 + kick * 0.3)\n  .saturate(2)\n  .out()'],
+     'noise(() => 3 + mid * 4, 0.2)\n  .color(0.6, 0.3, 1)\n  .modulate(osc(3), () => 0.1 + kick * 0.3)\n  .saturate(() => 1.5 + treb * 2)\n  .out()'],
     ['Pulse grid (for objects)',
-     'shape(4, () => 0.3 + kick * 0.4, 0.05)\n  .repeat(6, 6)\n  .color(0, 1, 0.8)\n  .rotate(() => time * 0.1)\n  .out()'],
+     'shape(4, () => 0.25 + kick * 0.45, 0.05)\n  .repeat(() => 4 + Math.round(bass * 4), () => 4 + Math.round(bass * 4))\n  .color(() => 0.2 + snare, 1, 0.8)\n  .rotate(() => time * 0.1 + hat * 0.3)\n  .out()'],
     ['Capture over scene (s1)',
-     'src(s1)\n  .blend(src(s0), () => 0.35 + kick * 0.3)\n  .out()'],
+     'src(s1)\n  .blend(src(s0), () => 0.35 + kick * 0.3)\n  .modulate(noise(2), () => bass * 0.03)\n  .out()'],
     ['Capture on objects (s1)',
-     '// set "Shows on" to Objects\nsrc(s1)\n  .kaleid(() => 2 + Math.round(kick * 2))\n  .out()']
+     '// set "Shows on" to Objects\nsrc(s1)\n  .kaleid(() => 2 + Math.round(kick * 2 + bass * 2))\n  .out()']
   ];
   HYDRA_PRESETS.forEach(function (pr, i) {
     var o = document.createElement('option'); o.value = String(i); o.textContent = (i + 1) + '  ' + pr[0];
@@ -2353,7 +2440,13 @@ void main() {
     if (!hydraOn || !hydra) return;
     hydraSize();
     // music for Hydra code: plain globals, read inside () => functions
-    window.kick = beatEnv; window.bass = bass; window.mid = mid; window.treb = treb;
+    // kick: the detected kick drum (or a strong beat onset); snare and hat: their own detectors;
+    // bass/mid/treb and b0..b3: auto-contrasted levels; fft: 64 bands, low to high (all 0 to 1)
+    window.kick = Math.max(kickD.env, beatEnv); window.snare = snareD.env; window.hat = hatD.env;
+    window.bass = bass; window.mid = mid; window.treb = treb;
+    window.b0 = band4[0]; window.b1 = band4[1]; window.b2 = band4[2]; window.b3 = band4[3];
+    if (!window.fft || window.fft.length !== 64) window.fft = new Array(64);
+    for (var fq = 0; fq < 64; fq++) window.fft[fq] = specTex[fq] / 255;
     window.energy = energy; window.level = level;
     window.beatPhase = bt.locked ? (((now / 1000 - bt.last) / bt.P) % 1 + 1) % 1 : 0;
     if (bt.locked) window.bpm = Math.round(60 / bt.P);
@@ -2701,6 +2794,7 @@ void main() {
     else if (e.key === 'k' || e.key === 'K') togglePulse();
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
     else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
+    else if (e.key === 'o' || e.key === 'O') setShapes(!shapesOn);
     else if (e.key === 'p' || e.key === 'P') showPresets();
   });
 
@@ -2723,6 +2817,14 @@ void main() {
   }
   $('ridgeBtn').addEventListener('click', function () { setRidges(!ridgeOn); });
   showRidges();
+  function showShapes() { $('shapeBtn').textContent = 'Objects: ' + (shapesOn ? 'Glass shapes' : 'Orbs'); }
+  function setShapes(v) {
+    shapesOn = v;
+    try { localStorage.setItem('mirrorsea.shapes', v ? 'on' : 'off'); } catch (e) {}
+    showShapes();
+  }
+  $('shapeBtn').addEventListener('click', function () { setShapes(!shapesOn); });
+  showShapes();
 
   /* ---------- Hide UI ----------
      Hides every control and panel. Moving the mouse or tapping shows only a small
@@ -2757,7 +2859,7 @@ void main() {
   }
   function captureLook() {
     return { v: 1, scene: sceneIx, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
-             analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn,
+             analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
              hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere } : null };
   }
   function applyLook(st) {
@@ -2778,6 +2880,7 @@ void main() {
       try { localStorage.setItem('mirrorsea.sens', String(sens)); } catch (e) {}
     }
     if (typeof st.ridges === 'boolean') setRidges(st.ridges);
+    if (typeof st.shapes === 'boolean') setShapes(st.shapes);
     if (st.hydra && typeof st.hydra.code === 'string') {
       $('hydraCode').value = st.hydra.code;
       $('hydraPreset').value = 'custom';
@@ -2860,7 +2963,7 @@ void main() {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 
-  window.__viz = { setScene: setScene, freeze: function (v) { frozen = v; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
+  window.__viz = { setScene: setScene, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
     levels: function () { return { b0: band4[0], b1: band4[1], b2: band4[2], b3: band4[3], bass: bass, mid: mid, treb: treb, energy: energy, kick: beatEnv, snare: snareD.env, hat: hatD.env, spec: Array.prototype.slice.call(specTex, 0, 64) }; },
     kicks: function () { return kickLog.slice(); }, kickCount: function () { return kickD.count; },
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
