@@ -265,7 +265,7 @@ body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
       <button id="hideBtn" type="button" title="Hide all controls for the show (H). Press H or Esc, or use Show controls in the corner, to bring them back.">Hide UI</button>
     </div>
     <div class="meta">
-      <span id="status" role="status" aria-live="polite">Pick a music source. The mic works on any phone or computer.</span>
+      <span id="status" role="status" aria-live="polite">Starting the graphics. On phones this can take a few seconds the first time.</span>
       <label class="check" for="sensRange">Sensitivity <input id="sensRange" type="range" min="0.5" max="2.5" step="0.1" value="1"></label>
       <label class="check" for="autoScenes"><input id="autoScenes" type="checkbox" checked> Change scenes automatically</label>
     </div>
@@ -1100,7 +1100,9 @@ void main() {
 </script>
 
 <script>
-(function () {
+// Start after the page has been drawn once, so the controls and the "starting" message show
+// even if preparing the graphics takes a while (it can on phones).
+function mirrorseaBoot() {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var canvas = $('view'), stage = $('stage');
@@ -1184,9 +1186,26 @@ void main() {
   }
   // Shader variants: the full one on computers, a lighter one on phones and tablets, and a
   // light one (no glass shapes or water ridges) if the device rejected or lost the others.
-  var liteMode = false;
-  try { liteMode = localStorage.getItem('mirrorsea.lite') === '1'; } catch (e) {}
+  // Startup guard: the tier being tried is noted before compiling and cleared once frames
+  // are drawing. If it is still noted at the next load, that attempt froze or crashed the
+  // page, so this load steps down to a lighter tier. ?lite in the address forces light mode.
+  var TIERS = ['full', 'phone', 'light'];
+  var liteMode = false, guardNote = '';
+  try {
+    if (/[?&]lite\b/.test(location.search)) localStorage.setItem('mirrorsea.lite', '1');
+    if (/[?&]full\b/.test(location.search)) { localStorage.removeItem('mirrorsea.lite'); localStorage.removeItem('mirrorsea.trying'); }
+    liteMode = localStorage.getItem('mirrorsea.lite') === '1';
+  } catch (e) {}
   var shaderTier = liteMode ? 'light' : touch ? 'phone' : 'full';
+  try {
+    var tried = localStorage.getItem('mirrorsea.trying');
+    if (tried && TIERS.indexOf(tried) >= 0 && TIERS.indexOf(tried) >= TIERS.indexOf(shaderTier) && tried !== 'light') {
+      shaderTier = TIERS[TIERS.indexOf(tried) + 1];
+      if (shaderTier === 'light') { liteMode = true; localStorage.setItem('mirrorsea.lite', '1'); }
+      guardNote = 'The last start did not finish, so this one uses a lighter version of the graphics.';
+    }
+    localStorage.setItem('mirrorsea.trying', shaderTier);
+  } catch (e) {}
   function buildProg(tier) {
     var defs = tier === 'light' ? '#define MOBILE\n#define LITE\n' : tier === 'phone' ? '#define MOBILE\n' : '';
     var pr = gl.createProgram();
@@ -1203,11 +1222,13 @@ void main() {
     try { shaderTier = 'light'; prog = buildProg('light'); }
     catch (err2) {
       window.__vizError = firstErr + ' / ' + String(err2.message || err2);
+      try { localStorage.removeItem('mirrorsea.trying'); } catch (e) {}
       fail('The graphics chip in this device rejected the landscape shader. Details: ' + window.__vizError);
       return;
     }
   }
   if (firstErr) window.__vizError = 'full shader rejected, using the light one: ' + firstErr;
+  setStatus(guardNote || 'Pick a music source. The mic works on any phone or computer.');
   // If the device drops the graphics context (iPhones do this when a frame takes too long),
   // reload once in light mode instead of leaving a blank screen.
   canvas.addEventListener('webglcontextlost', function (e) {
@@ -1230,7 +1251,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '31';                                    // shown in Info, to check which version is running
+  var BUILD = '32';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2161,8 +2182,10 @@ void main() {
   try { if (localStorage.getItem('mirrorsea.shapes') === 'off') { shapesOn = false; shapeAmt = 0; } } catch (e) {}
   var tPrev = 0, time = 0, camZ = 0, vel = 2.6, sdt = 1 / 60, frozen = false, meterTick = 0;
   var meterBars = $('meter').children;
+  var framesDrawn = 0;
   function frame(now) {
     requestAnimationFrame(frame);
+    if (++framesDrawn === 30) { try { localStorage.removeItem('mirrorsea.trying'); } catch (e) {} }
     var raw = tPrev ? (now - tPrev) / 1000 : 1 / 60;
     tPrev = now;
     // a frame right after the tab was hidden (or the device slept) is not a speed sample;
@@ -3046,7 +3069,8 @@ void main() {
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
     hydra: function () { return { loaded: !!hydra, on: hydraOn, msg: $('hydraMsg').textContent, cw: hydraCv.width, ch: hydraCv.height }; },
     stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, at: audioEl ? audioEl.currentTime : 0 }; } };
-})();
+}
+requestAnimationFrame(function () { setTimeout(mirrorseaBoot, 50); });
 </script>
 </body>
 </html>
