@@ -1,6 +1,6 @@
 // Offline support for the installed app. Files are checked with the server on every load
 // (so updates show up right away) and served from this cache when offline.
-const CACHE = 'mirrorsea-v31';
+const CACHE = 'mirrorsea-v32';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-180.png', './logo.png', './head.jpg', './vendor/hydra/hydra-synth.js'];
 
 self.addEventListener('install', (e) => {
@@ -18,11 +18,13 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   // 'no-cache' checks with the server every time (a tiny "not modified" reply when nothing
   // changed), so an update shows up on the next load instead of up to 10 minutes later
-  // (a navigation request cannot be copied with new options, so it is fetched by URL; redirects
-  // are handed back to the browser as they are, as it expects for page loads)
+  // (a navigation request cannot be copied with new options, so it is fetched by URL. If the
+  // server redirected it, the browser is sent a plain redirect to the final address: Safari
+  // shows a blank page when a service worker answers a page load with a followed redirect.)
   const sameOrigin = new URL(req.url).origin === self.location.origin;
   const fresh = !sameOrigin ? fetch(req)
-    : req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', redirect: 'manual', credentials: 'same-origin' })
+    : req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+        .then((res) => (res.redirected ? Response.redirect(res.url, 302) : res))
     : fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' });
   e.respondWith(
     fresh
