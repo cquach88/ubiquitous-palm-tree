@@ -6,7 +6,7 @@
 <title>Mirrorsea Check</title>
 <style>
 :root { color-scheme: dark; }
-body { margin: 0; padding: 16px; background: #05070d; color: #f2f4f8; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+body { margin: 0; padding: 16px; background: #05070d; color: #f2f4f8; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 h1 { font: 500 18px system-ui, sans-serif; margin: 0 0 8px; }
 p { font: 14px/1.5 system-ui, sans-serif; color: #a9b4c6; margin: 0 0 12px; }
 #log { white-space: pre-wrap; overflow-wrap: anywhere; background: #0c1020; border: 1px solid #2a3040; border-radius: 10px; padding: 12px; }
@@ -16,7 +16,7 @@ canvas { width: 64px; height: 64px; border: 1px solid #2a3040; margin-top: 12px;
 </head>
 <body>
 <h1>Mirrorsea graphics check</h1>
-<p>This runs each graphics step one at a time and writes what happened below. If the page stops partway, the last line shows where. Press Copy and paste the result in the chat.</p>
+<p>This draws the visualizer's graphics in small test steps, switching parts on one at a time, and writes what happened below. It takes about half a minute. When it says ALL DONE, press Copy and paste the result in the chat.</p>
 <div id="log">Starting...</div>
 <button id="copy" type="button">Copy results</button>
 <canvas id="c" width="64" height="64"></canvas>
@@ -32,58 +32,86 @@ canvas { width: 64px; height: 64px; border: 1px solid #2a3040; margin-top: 12px;
   });
   var prev = null;
   try { prev = localStorage.getItem('mirrorsea.diag'); } catch (e) {}
-  lines = [];
-  if (prev && !/ALL DONE/.test(prev)) log('Last time this check stopped here:\n---\n' + prev.split('\n').slice(-4).join('\n') + '\n---');
+  if (prev && !/ALL DONE/.test(prev)) log('Last time this check stopped here:\n---\n' + prev.split('\n').slice(-3).join('\n') + '\n---');
   log('Browser: ' + navigator.userAgent);
-  log('Screen: ' + screen.width + ' x ' + screen.height + ' at ' + (window.devicePixelRatio || 1) + 'x');
   var c = document.getElementById('c');
   var gl = c.getContext('webgl', { antialias: false, alpha: false }) || c.getContext('experimental-webgl');
   if (!gl) { log('WebGL: NOT AVAILABLE'); log('ALL DONE'); return; }
   var dbg = gl.getExtension('WEBGL_debug_renderer_info');
   log('Graphics: ' + (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)));
-  log('Fragment uniform vectors: ' + gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) + ', texture units: ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) +
-      ', highp: ' + (gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision > 0 ? 'yes' : 'NO'));
-  log('Parallel compile: ' + (gl.getExtension('KHR_parallel_shader_compile') ? 'yes' : 'no'));
-  c.addEventListener('webglcontextlost', function (e) { e.preventDefault(); log('!! The graphics context was LOST (the GPU gave up)'); });
+  c.addEventListener('webglcontextlost', function (e) { e.preventDefault(); log('!! The graphics context was LOST'); });
+  var VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
+  var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  // a small texture on every unit, as the app has
+  for (var tu = 0; tu < 8; tu++) {
+    gl.activeTexture(gl.TEXTURE0 + tu); var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([90, 120, 160, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  while (gl.getError()) {}
 
-  var tiers = [['light', '#define MOBILE\n#define LITE\n'], ['phone', '#define MOBILE\n'], ['full', '']];
+  function run(name, fsrc, setup, done) {
+    var t0 = performance.now();
+    var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsrc); gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { log(name + ': COMPILE FAILED ' + gl.getShaderInfoLog(fs).slice(0, 300)); return done(); }
+    var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, VS); gl.compileShader(vs);
+    var pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { log(name + ': LINK FAILED ' + gl.getProgramInfoLog(pr).slice(0, 300)); return done(); }
+    gl.useProgram(pr);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    setup(function (n) { return gl.getUniformLocation(pr, n); });
+    var e1 = gl.getError();
+    gl.viewport(0, 0, 64, 64); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    var e2 = gl.getError();
+    var px = new Uint8Array(4); gl.readPixels(32, 40, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    log(name + ': ' + (e2 ? 'DRAW FAILED (error ' + e2 + ')' : 'ok') + (e1 ? ' [setup error ' + e1 + ']' : '') + ', ' + Math.round(performance.now() - t0) + ' ms, pixel ' + px.slice(0, 3).join(','));
+    setTimeout(done, 60);
+  }
+  function sceneUniforms(u) {
+    var f1 = function (n, a) { var l = u(n); if (l) gl.uniform1f(l, a); };
+    var f2 = function (n, a, b) { var l = u(n); if (l) gl.uniform2f(l, a, b); };
+    var f3 = function (n, a, b, c2) { var l = u(n); if (l) gl.uniform3f(l, a, b, c2); };
+    var f4 = function (n, a, b, c2, d) { var l = u(n); if (l) gl.uniform4f(l, a, b, c2, d); };
+    f2('uRes', 64, 64); f1('uFocal', 1.45); f1('uFit', 1); f1('uTime', 3); f1('uCamZ', 10);
+    f3('uCam', 0, 1.9, 0); f2('uLook', 0, 0.03);
+    f3('uSkyTop', 0.2, 0.3, 0.6); f3('uSkyHor', 0.8, 0.6, 0.6); f3('uSunCol', 1, 0.8, 0.6); f3('uSun', 0.2, 0.2, 0.96);
+    f3('uWater', 0.2, 0.3, 0.4); f3('uTerA', 0.5, 0.3, 0.2); f3('uTerB', 0.3, 0.4, 0.2); f3('uAur', 0.3, 1, 0.8); f3('uSphTint', 1, 1, 1);
+    f4('uA', 2.2, 0.5, 0.5, 1); f4('uB', 0, 1, 0, 1); f4('uC', 0.02, 1, 0, 0); f4('uShape', 1, 0, 0, 0); f4('uRidge', 1, 1.15, 3.5, 7);
+    ['uSpec', 'uWave', 'uLogo', 'uLogoGlow', 'uLogoSdf', 'uHead', 'uHyd'].forEach(function (n, i) { var l = u(n); if (l) gl.uniform1i(l, [0, 1, 2, 3, 4, 5, 7][i]); });
+  }
+
   fetch('index.html?diag=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
     var a = html.indexOf('<script id="frag"'), src = html.slice(html.indexOf('>', a) + 1, html.indexOf('<\/script>', a));
+    var b = html.indexOf('<script id="postFrag"'), post = html.slice(html.indexOf('>', b) + 1, html.indexOf('<\/script>', b));
     var bm = html.match(/var BUILD = '(\d+)'/); log('Visualizer build: ' + (bm ? bm[1] : '?'));
+    var am = html.indexOf('var ANALOG_GLSL = '), ae = html.indexOf(".join('\\n');", am), analog = '';
+    try { analog = new Function('return ' + html.slice(am + 18, ae))().join('\n'); } catch (e) { log('(could not read the analog TV shader: ' + e.message + ')'); }
+    post = post.replace('//#ANALOG', analog);
+    var L = '#define MOBILE\n#define LITE\n';
+    var steps = [
+      ['1 plain red test', 'precision highp float; void main(){ gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }', function () {}],
+      ['2 screen filter (plain)', post, function (u) { gl.uniform1i(u('uImg'), 6); gl.uniform2f(u('uSrc'), 64, 64); gl.uniform2f(u('uDst'), 64, 64); gl.uniform1f(u('uAmt'), 0.5); var l = u('uAna'); if (l) gl.uniform1f(l, 0); }],
+      ['3 screen filter (analog TV)', post, function (u) { gl.uniform1i(u('uImg'), 6); gl.uniform2f(u('uSrc'), 64, 64); gl.uniform2f(u('uDst'), 64, 64); gl.uniform1f(u('uAna'), 1); gl.uniform1f(u('uAnaLines'), 240); gl.uniform1f(u('uAnaTime'), 1); }],
+      ['4 sky only', L + '#define T_SKYONLY\n#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
+      ['5 sky+water, no objects', L + '#define T_NOMARCH\n#define T_NOREFL\n#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
+      ['6 + mountains/orbs, no reflections', L + '#define T_NOREFL\n#define T_NOGLASSC\n#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
+      ['7 + reflections', L + '#define T_NOGLASSC\n#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
+      ['8 + glass C', L + '#define T_NOSCOPE\n#define T_NOLOGO\n' + src, sceneUniforms],
+      ['9 + scope', L + '#define T_NOLOGO\n' + src, sceneUniforms],
+      ['10 + logo (light, complete)', L + src, sceneUniforms],
+      ['11 phone version', '#define MOBILE\n' + src, sceneUniforms],
+      ['12 full version', src, sceneUniforms]
+    ];
     var i = 0;
-    function next() {
-      if (i >= tiers.length) { log('ALL DONE'); return; }
-      var t = tiers[i++];
-      log('[' + t[0] + '] compiling...');
-      setTimeout(function () {
-        var t0 = performance.now();
-        try {
-          var fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, t[1] + src); gl.compileShader(fs);
-          if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { log('[' + t[0] + '] COMPILE FAILED: ' + gl.getShaderInfoLog(fs)); return setTimeout(next, 50); }
-          var vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'); gl.compileShader(vs);
-          var pr = gl.createProgram(); gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr);
-          if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { log('[' + t[0] + '] LINK FAILED: ' + gl.getProgramInfoLog(pr)); return setTimeout(next, 50); }
-          var t1 = performance.now();
-          log('[' + t[0] + '] compiled in ' + Math.round(t1 - t0) + ' ms; drawing one small frame...');
-          setTimeout(function () {
-            var t2 = performance.now();
-            gl.useProgram(pr);
-            var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-            gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-            var u = function (n) { return gl.getUniformLocation(pr, n); };
-            gl.uniform2f(u('uRes'), 64, 64); gl.uniform1f(u('uFocal'), 1.45); gl.uniform1f(u('uFit'), 1);
-            gl.uniform3f(u('uCam'), 0, 1.9, 0); gl.uniform4f(u('uA'), 2.2, 0.5, 0.5, 1); gl.uniform4f(u('uB'), 1, 1, 0, 1);
-            gl.uniform4f(u('uC'), 0.02, 1, 0, 0); gl.uniform4f(u('uShape'), 1, 0, 0, 0); gl.uniform4f(u('uRidge'), 1, 1.15, 3.5, 7);
-            gl.viewport(0, 0, 64, 64); gl.drawArrays(gl.TRIANGLES, 0, 3);
-            var px = new Uint8Array(4); gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-            log('[' + t[0] + '] frame drawn in ' + Math.round(performance.now() - t2) + ' ms (GL error ' + gl.getError() + ', pixel ' + px.join(',') + ')');
-            setTimeout(next, 50);
-          }, 50);
-        } catch (e) { log('[' + t[0] + '] ERROR: ' + (e.message || e)); setTimeout(next, 50); }
-      }, 50);
-    }
-    next();
+    (function next() {
+      if (i >= steps.length) { log('ALL DONE'); return; }
+      var s = steps[i++];
+      log(s[0] + ': working...');
+      lines.pop();   // replaced by the result line (kept in storage while it runs)
+      try { localStorage.setItem('mirrorsea.diag', lines.concat(s[0] + ': working...').join('\n')); } catch (e) {}
+      setTimeout(function () { try { run(s[0], s[1], s[2], next); } catch (e) { log(s[0] + ': ERROR ' + (e.message || e)); setTimeout(next, 60); } }, 60);
+    })();
   }).catch(function (e) { log('Could not load index.html: ' + (e.message || e)); });
 })();
 </script>
