@@ -179,6 +179,14 @@ button[hidden], .filebtn[hidden] { display: none; }
 }
 #fail p { max-width: 46ch; }
 @media (prefers-reduced-motion: reduce) { .plate, .strip { transition: none; } }
+/* phones: the settings fold away behind one button, so the picture stays visible */
+#moreBtn { display: none; }
+@media (max-width: 560px) {
+  #moreBtn { display: inline-flex; }
+  #moreRow:not(.open) > button:not(#moreBtn):not(#hideBtn) { display: none; }
+  .strip:not(.open) .meta .check { display: none; }
+  .strip { max-height: calc(100% - 96px); overflow-y: auto; }
+}
 /* Hide UI: everything goes away until Show controls, H or Esc brings it back. Moving the
    mouse or tapping only shows the small Show controls button for a moment. */
 body.hideui .plate, body.hideui .strip { opacity: 0; pointer-events: none; }
@@ -239,7 +247,8 @@ body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
       <span class="time" id="tDur">0:00</span>
     </div>
     <div id="meter" aria-hidden="true" title="Bass, low mids, high mids, treble"><i></i><i></i><i></i><i></i></div>
-    <div class="row small">
+    <div class="row small" id="moreRow">
+      <button id="moreBtn" type="button" aria-expanded="false">Settings</button>
       <button id="nextBtn" type="button">Next scene</button>
       <button id="logoBtn" type="button">Logo: Sky</button>
       <button id="scopeBtn" type="button">Scope: Off</button>
@@ -574,6 +583,9 @@ vec3 shapeSpace(vec3 p, vec4 s, float id) {          // world point -> the shape
 }
 float sdOrb(vec3 p, vec4 s) {
   float ds = length(p - s.xyz) - s.w;
+#ifdef LITE
+  return ds;
+#endif
   if (uShape.x < 0.01) return ds;
   float sc = s.w * 1.15;
   if (ds > s.w * 0.9 + 0.4) return ds - s.w * 0.9;  // far away: a cheap bound is enough
@@ -705,6 +717,15 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     // glass bubble: see-through, a thin bright outline, iridescent sheen toward the edge
     vec3 tr = refract(rd, n, 0.7);
     vec3 through = tr.y > 0.0 ? skyBase(tr) : mix(uWater, hazeCol(tr), 0.5);
+#ifdef MOBILE
+    if (disp > 0.01) {
+      // phones: one bend at the front surface, red and blue split apart
+      vec3 tR = refract(rd, n, 0.6), tB = refract(rd, n, 0.8);
+      float cR = (tR.y > 0.0 ? skyBase(tR) : mix(uWater, hazeCol(tR), 0.5)).r;
+      float cB = (tB.y > 0.0 ? skyBase(tB) : mix(uWater, hazeCol(tB), 0.5)).b;
+      through = mix(through, vec3(cR, through.g, cB) * 1.2, disp);
+    }
+#else
     if (disp > 0.01) {
       // Solid prismatic glass: follow the light through the shape. It bends in at the front,
       // crosses the inside to the back face, and bends out there, red, green and blue by
@@ -729,6 +750,7 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
       spl *= 1.05 + 1.2 * smoothstep(0.05, 0.4, sep);
       through = mix(through, spl, disp);
     }
+#endif
     float Fg = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
     vec3 irid = prism(dot(n, vec3(0.3, 0.8, 0.2)) * 0.8 + uTime * 0.05 + s.z * 0.013) * smoothstep(0.45, 1.0, 1.0 - ndv);
     float rimLine = exp(-pow((ndv - 0.07) / 0.045, 2.0));
@@ -749,14 +771,27 @@ float waveH(vec2 q, vec3 a) {
 // history (whole part) plus how far the rows have moved toward the next step (fraction).
 float ridgeH(float k, float u) {
   float row = 1.5 + mod(floor(uRidge.z) - k + 64.0, 64.0);
-  float y = row / 65.0, x = 0.02 + u * 0.8;   // three taps, so each ridge is a smooth curve
+  float y = row / 65.0, x = 0.02 + u * 0.8;
+#ifdef MOBILE
+  float s = texture2D(uSpec, vec2(x, y)).r;
+#else
+  // three taps, so each ridge is a smooth curve
   float s = texture2D(uSpec, vec2(x, y)).r * 0.5 + (texture2D(uSpec, vec2(x - 0.03, y)).r + texture2D(uSpec, vec2(x + 0.03, y)).r) * 0.25;
+#endif
   return (0.03 + 1.0 * s * s) * (1.0 - smoothstep(0.6, 1.0, u));
 }
+#ifdef MOBILE
+const int RIDGE_ROWS = 26;                          // phones: fewer rows, one texture read each
+#else
+const int RIDGE_ROWS = 44;
+#endif
 vec3 waterRidges(vec3 ro, vec3 rd, float tw, vec3 col) {
+#ifdef LITE
+  return col;
+#endif
   if (uRidge.x < 0.01 || rd.z < 0.02) return col;
   float S = uRidge.y, f = fract(uRidge.z);
-  for (int i = 0; i < 44; i++) {
+  for (int i = 0; i < RIDGE_ROWS; i++) {
     float k = float(i);
     float tp = (2.5 + (k + f) * S) / rd.z;      // where the ray crosses this row's upright plane
     if (tp > tw) break;                         // the water is hit first: nothing further is seen
@@ -1147,18 +1182,44 @@ void main() {
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader compile failed');
     return s;
   }
-  var prog;
-  try {
-    prog = gl.createProgram();
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, $('frag').textContent));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link failed');
-  } catch (err) {
-    window.__vizError = String(err.message || err);
-    fail('The graphics chip in this device rejected the landscape shader. Details: ' + window.__vizError);
-    return;
+  // Shader variants: the full one on computers, a lighter one on phones and tablets, and a
+  // light one (no glass shapes or water ridges) if the device rejected or lost the others.
+  var liteMode = false;
+  try { liteMode = localStorage.getItem('mirrorsea.lite') === '1'; } catch (e) {}
+  var shaderTier = liteMode ? 'light' : touch ? 'phone' : 'full';
+  function buildProg(tier) {
+    var defs = tier === 'light' ? '#define MOBILE\n#define LITE\n' : tier === 'phone' ? '#define MOBILE\n' : '';
+    var pr = gl.createProgram();
+    gl.attachShader(pr, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, defs + $('frag').textContent));
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr) || 'link failed');
+    return pr;
   }
+  var prog, firstErr = null;
+  try { prog = buildProg(shaderTier); }
+  catch (err) {
+    firstErr = String(err.message || err);
+    try { shaderTier = 'light'; prog = buildProg('light'); }
+    catch (err2) {
+      window.__vizError = firstErr + ' / ' + String(err2.message || err2);
+      fail('The graphics chip in this device rejected the landscape shader. Details: ' + window.__vizError);
+      return;
+    }
+  }
+  if (firstErr) window.__vizError = 'full shader rejected, using the light one: ' + firstErr;
+  // If the device drops the graphics context (iPhones do this when a frame takes too long),
+  // reload once in light mode instead of leaving a blank screen.
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault();
+    if (shaderTier !== 'light') {
+      try { localStorage.setItem('mirrorsea.lite', '1'); } catch (er) {}
+      fail('The graphics chip stopped responding. Restarting in light mode...');
+      setTimeout(function () { location.reload(); }, 1200);
+    } else {
+      fail('The graphics chip stopped responding, even in light mode. Close other apps and tabs, then reload this page.');
+    }
+  });
   gl.useProgram(prog);
   var buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -1169,7 +1230,7 @@ void main() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '30';                                    // shown in Info, to check which version is running
+  var BUILD = '31';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1790,7 +1851,8 @@ void main() {
     }).then(function (s) {
       ensureCtx();
       attachStream(s, 'mic', 2.5);
-      setStatus('Listening through the mic. Play music nearby, on any speaker, phone or computer.');
+      setStatus(touch ? 'Listening through the mic. For Spotify or Music on this phone: play it out loud on the phone\u2019s speaker (no headphones) or a Bluetooth speaker nearby, and turn the volume up. Phones do not let websites hear other apps directly.'
+                      : 'Listening through the mic. Play music nearby, on any speaker, phone or computer.');
     }).catch(function (err) {
       var name = err && err.name;
       if (name === 'NotAllowedError' || name === 'SecurityError')
@@ -2658,6 +2720,7 @@ void main() {
       'Stutters: ' + stutterTimes.length + ' in the last minute\n' +
       'Screen: ' + stage.clientWidth + ' x ' + stage.clientHeight + ' at ' + (window.devicePixelRatio || 1) + 'x, ' + br + '\n' +
       'Kicks detected: ' + kickD.count + (pulseMode === 'tempo' ? ' (rings follow the tempo)' : '') + '\n' +
+      'Shader: ' + shaderTier + (shaderTier === 'light' ? ' (glass shapes and water ridges off; Quality button resets)' : '') + '\n' +
       'Scene: ' + SCENES[sceneIx].name + ', ' + LOGO_LABEL[logoMode] + (hydraOn ? ', Hydra on (' + WHERE_LABEL[hydraWhere].replace('Shows on: ', '') + ')' : '') + '\n' +
       'Drawing ' + rw + ' x ' + rh + ' of ' + sw + ' x ' + sh + ' (' + pct + '% of the pixels)' + (useFbo && rw < canvas.width ? ', sharpened up to full size' : '') + '\n' +
       QLABEL[quality] + (adv ? '\n\n' + adv : '');
@@ -2686,10 +2749,15 @@ void main() {
     }
   });
   $('infoBtn').addEventListener('click', function () { toggleInfo(); });
+  if (liteMode) setStatus('Light mode: this device\u2019s graphics stopped responding before, so glass shapes and water ridges are off. Tap the Quality button to try the full version again.');
   if (softwareGpu || lowPowerGpu) { toggleInfo(true); setStatus(softwareGpu ? 'Running without your graphics card, so it will be slow. See the box at the top right.' : 'Running on the low-power graphics chip. See the box at the top right.'); }
   function showQuality() { $('qualBtn').textContent = QLABEL[quality]; }
   showQuality();
   $('qualBtn').addEventListener('click', function () {
+    if (liteMode) {                                   // leave light mode: try the normal shader again
+      try { localStorage.removeItem('mirrorsea.lite'); } catch (e) {}
+      location.reload(); return;
+    }
     quality = QUALITIES[(QUALITIES.indexOf(quality) + 1) % QUALITIES.length];
     try { localStorage.setItem('mirrorsea.quality', quality); } catch (e) {}
     ceiling = STEPS.length - 1; ft = []; lastChange = performance.now();
@@ -2807,6 +2875,15 @@ void main() {
   }
   ['pointerdown', 'pointermove', 'keydown', 'focusin'].forEach(function (ev) { window.addEventListener(ev, wake, { passive: true }); });
   setInterval(function () { if (!document.body.classList.contains('quiet') && live() && !quietTimer) wake(); }, 2000);
+
+  /* ---------- Phones: Settings folds the controls away ---------- */
+  $('moreBtn').addEventListener('click', function () {
+    var open = !$('moreRow').classList.contains('open');
+    $('moreRow').classList.toggle('open', open);
+    document.querySelector('.strip').classList.toggle('open', open);
+    this.setAttribute('aria-expanded', String(open));
+    this.textContent = open ? 'Close settings' : 'Settings';
+  });
 
   /* ---------- Water ridges toggle ---------- */
   function showRidges() { $('ridgeBtn').textContent = 'Ridges: ' + (ridgeOn ? 'On' : 'Off'); $('ridgeBtn').classList.toggle('on', ridgeOn); }
