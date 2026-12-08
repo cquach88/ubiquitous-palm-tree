@@ -785,7 +785,7 @@ float waveH(vec2 q, vec3 a) {
 }
 
 // Water ridges: rows of spectrum lines standing on the water, like the Ridges scope look.
-// Bass is in the middle, treble toward the sides. About 60 times a second the newest
+// Bass is in the middle, treble toward the sides. About 42 times a second the newest
 // spectrum rises as a row far out on the water and the rows sweep in toward the camera,
 // like everything else in the scene. uRidge.z: the newest row of the history (whole part)
 // plus how far the rows have moved toward the next step (fraction). age 0 = newest.
@@ -1386,7 +1386,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '36';                                    // shown in Info, to check which version is running
+  var BUILD = '37';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1480,7 +1480,7 @@ function mirrorseaBoot() {
   for (var wi = 0; wi < 256; wi++) waveF[wi] = 128;
   makeTex(0, 64);
   // rows 1 to 64 of the spectrum texture hold the water ridges' history
-  var ridgeOn = true, ridgeAmt = 1, ridgeNewest = 0, ridgeClock = 0, RIDGE_S = 1.15, RIDGE_RATE = 60;   // rows per second
+  var ridgeOn = true, ridgeAmt = 1, ridgeNewest = 0, ridgeClock = 0, RIDGE_S = 1.15, RIDGE_RATE = 42;   // rows per second
   try { if (localStorage.getItem('mirrorsea.ridges') === 'off') { ridgeOn = false; ridgeAmt = 0; } } catch (e) {}
   gl.activeTexture(gl.TEXTURE0);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 64, 65, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(64 * 65));
