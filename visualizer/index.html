@@ -179,6 +179,18 @@ button[hidden], .filebtn[hidden] { display: none; }
 }
 #fail p { max-width: 46ch; }
 @media (prefers-reduced-motion: reduce) { .plate, .strip { transition: none; } }
+/* loading screen: shown while the graphics are prepared, with a percentage */
+#loader {
+  position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: #05070d; transition: opacity 0.5s ease;
+}
+#loader.done { opacity: 0; pointer-events: none; }
+.ld-box { width: min(320px, 100%); text-align: center; }
+.ld-title { font-family: var(--font-display); font-size: 13px; letter-spacing: 0.34em; opacity: 0.8; margin-bottom: 18px; }
+.ld-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.ld-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.3s ease; }
+#ldPct { margin-top: 14px; font: 500 22px/1 var(--font-body); font-variant-numeric: tabular-nums; }
+#ldStep { margin-top: 8px; min-height: 2.8em; color: var(--muted); font-size: 13px; }
 /* phones: the settings fold away behind one button, so the picture stays visible */
 #moreBtn { display: none; }
 @media (max-width: 560px) {
@@ -303,6 +315,14 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
   </div>
   <button id="showUi" type="button">Show controls</button>
   <div id="info" aria-live="off"><button id="infoCopy" type="button">Copy</button><div id="infoText"></div></div>
+  <div id="loader" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5">
+    <div class="ld-box">
+      <div class="ld-title">MIRRORSEA</div>
+      <div class="ld-bar"><i id="ldFill" style="width: 5%"></i></div>
+      <div id="ldPct">5%</div>
+      <div id="ldStep">Starting</div>
+    </div>
+  </div>
   <div id="fail"><p id="failText"></p></div>
 </div>
 
@@ -766,11 +786,11 @@ float waveH(vec2 q, vec3 a) {
 
 // Water ridges: rows of spectrum lines standing on the water, like the Ridges scope look.
 // Bass is in the middle, treble toward the sides. About 60 times a second the newest
-// spectrum starts a row just in front of the camera and the older rows sweep out across
-// the water, so the ridges race away with the music. uRidge.z: the newest row of the
-// history (whole part) plus how far the rows have moved toward the next step (fraction).
-float ridgeH(float k, float u) {
-  float row = 1.5 + mod(floor(uRidge.z) - k + 64.0, 64.0);
+// spectrum rises as a row far out on the water and the rows sweep in toward the camera,
+// like everything else in the scene. uRidge.z: the newest row of the history (whole part)
+// plus how far the rows have moved toward the next step (fraction). age 0 = newest.
+float ridgeH(float age, float u) {
+  float row = 1.5 + mod(floor(uRidge.z) - age + 64.0, 64.0);
   float y = row / 65.0, x = 0.02 + u * 0.8;
 #ifdef MOBILE
   float s = texture2D(uSpec, vec2(x, y)).r;
@@ -793,12 +813,13 @@ vec3 waterRidges(vec3 ro, vec3 rd, float tw, vec3 col) {
   float S = uRidge.y, f = fract(uRidge.z);
   for (int i = 0; i < RIDGE_ROWS; i++) {
     float k = float(i);
-    float tp = (2.5 + (k + f) * S) / rd.z;      // where the ray crosses this row's upright plane
+    float tp = (2.5 + (k + 1.0 - f) * S) / rd.z; // where the ray crosses this row's upright plane
     if (tp > tw) break;                         // the water is hit first: nothing further is seen
     vec3 p = ro + rd * tp;
     float u = abs(p.x) / uRidge.w;
     if (u < 1.0) {
-      float h = ridgeH(k, u) * smoothstep(0.0, 1.5, k + f);   // the newest row rises in, no pop
+      float back = float(RIDGE_ROWS) - (k + 1.0 - f);          // rows from the far end
+      float h = ridgeH(float(RIDGE_ROWS - 1) - k, u) * smoothstep(0.0, 1.5, back);   // the newest row rises in, no pop
       if (p.y < h) {                            // the ray passes under this ridge's crest: it is seen
         float w = 0.0045 * tp + 0.012;          // line thickness, about the same on screen near and far
         float ln = smoothstep(w, w * 0.3, h - p.y);
@@ -1154,8 +1175,15 @@ function mirrorseaBoot() {
   function fail(msg) {
     $('failText').textContent = msg;
     $('fail').style.display = 'flex';
+    $('fail').style.zIndex = '7';
   }
   function setStatus(s) { $('status').textContent = s; }
+  function loadProgress(pct, step) {
+    pct = Math.round(pct);
+    $('ldFill').style.width = pct + '%'; $('ldPct').textContent = pct + '%';
+    $('loader').setAttribute('aria-valuenow', String(pct));
+    if (step) $('ldStep').textContent = step;
+  }
 
   /* ---------- Scenes ---------- */
   var SCENES = [
@@ -1237,6 +1265,10 @@ function mirrorseaBoot() {
   var liteMode = false, guardNote = '', capTier = null;
   try {
     localStorage.removeItem('mirrorsea.lite');          // (older builds' light mode flag)
+    if (!localStorage.getItem('mirrorsea.capReset35')) {   // caps set by the old guard, which misfired
+      localStorage.removeItem('mirrorsea.maxTier'); localStorage.removeItem('mirrorsea.trying');
+      localStorage.setItem('mirrorsea.capReset35', '1');
+    }
     if (/[?&]lite\b/.test(location.search)) localStorage.setItem('mirrorsea.maxTier', 'light');
     if (/[?&]full\b/.test(location.search)) { localStorage.removeItem('mirrorsea.maxTier'); localStorage.removeItem('mirrorsea.trying'); }
     capTier = localStorage.getItem('mirrorsea.maxTier');
@@ -1252,31 +1284,65 @@ function mirrorseaBoot() {
       capAt(shaderTier);
       guardNote = 'The last start did not finish, so this one uses a simpler version of the graphics.';
     }
-    localStorage.setItem('mirrorsea.trying', shaderTier);
   } catch (e) {}
+  // The guard is armed only while this page is on screen and starting up. Closing the tab or
+  // switching away during startup is not a crash, so it disarms then.
+  var bootDone = false;
+  function armGuard(on) {
+    try { if (on && !bootDone) localStorage.setItem('mirrorsea.trying', shaderTier); else localStorage.removeItem('mirrorsea.trying'); } catch (e) {}
+  }
+  armGuard(!document.hidden);
+  document.addEventListener('visibilitychange', function () { armGuard(!document.hidden); });
+  window.addEventListener('pagehide', function () { armGuard(false); });
+  function startupDone() { bootDone = true; armGuard(false); }
   liteMode = shaderTier !== (touch ? 'phone' : 'full');
-  function buildProg(tier) {
+  // Programs are compiled without waiting on them; where the browser can compile in the
+  // background (KHR_parallel_shader_compile, in Chrome and Edge) the page and its loading bar
+  // keep moving while it works, instead of the whole tab freezing.
+  var parallelExt = gl.getExtension('KHR_parallel_shader_compile');
+  function startProg(tier) {
     var defs = tier === 'light' ? '#define MOBILE\n#define LITE\n' : tier === 'phone' ? '#define MOBILE\n' : '';
-    var pr = gl.createProgram();
-    gl.attachShader(pr, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
-    gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, defs + $('frag').textContent));
-    gl.linkProgram(pr);
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr) || 'link failed');
-    return pr;
+    var pr = gl.createProgram(), vs = gl.createShader(gl.VERTEX_SHADER), fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(vs, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'); gl.compileShader(vs);
+    gl.shaderSource(fs, defs + $('frag').textContent); gl.compileShader(fs);
+    gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
+    return { pr: pr, vs: vs, fs: fs };
   }
-  var prog, firstErr = null;
-  try { prog = buildProg(shaderTier); }
-  catch (err) {
-    firstErr = String(err.message || err);
-    try { shaderTier = 'light'; prog = buildProg('light'); }
-    catch (err2) {
-      window.__vizError = firstErr + ' / ' + String(err2.message || err2);
-      try { localStorage.removeItem('mirrorsea.trying'); } catch (e) {}
-      fail('The graphics chip in this device rejected the landscape shader. Details: ' + window.__vizError);
-      return;
-    }
+  function progReady(b) { return !parallelExt || gl.getProgramParameter(b.pr, parallelExt.COMPLETION_STATUS_KHR); }
+  function finishProg(b) {
+    if (gl.getProgramParameter(b.pr, gl.LINK_STATUS)) return b.pr;
+    var why = (!gl.getShaderParameter(b.fs, gl.COMPILE_STATUS) && gl.getShaderInfoLog(b.fs)) || gl.getProgramInfoLog(b.pr) || 'link failed';
+    gl.deleteProgram(b.pr); throw new Error(why);
   }
-  if (firstErr) window.__vizError = 'full shader rejected, using the light one: ' + firstErr;
+  var prog, firstErr = null, compileT0 = performance.now();
+  // Tries this tier, then each lighter one in turn, never skipping straight to light.
+  function buildFrom(tier) {
+    var b = startProg(tier), t0 = performance.now(), pct = 3;
+    (function wait() {
+      if (!progReady(b)) {
+        pct = Math.min(9, pct + 0.15); loadProgress(pct);
+        setTimeout(wait, 40); return;
+      }
+      try { prog = finishProg(b); }
+      catch (err) {
+        if (!firstErr) firstErr = tier + ' shader rejected: ' + String(err.message || err);
+        var next = TIERS[TIERS.indexOf(tier) + 1];
+        if (next) { shaderTier = next; capAt(next); liteMode = true; armGuard(!document.hidden); buildFrom(next); return; }
+        window.__vizError = firstErr;
+        armGuard(false);
+        fail('The graphics chip in this device rejected the landscape shader. Details: ' + window.__vizError);
+        return;
+      }
+      bootTimes.push('compile ' + Math.round(performance.now() - compileT0) + ' ms');
+      if (firstErr) window.__vizError = firstErr + ' (using the ' + shaderTier + ' version)';
+      bootRest();
+    })();
+  }
+  var bootTimes = [];
+  loadProgress(3, 'Building the shaders');
+  buildFrom(shaderTier);
+
+  function bootRest() {
   setStatus(guardNote || 'Pick a music source. The mic works on any phone or computer.');
   // If the device drops the graphics context (iPhones do this when a frame takes too long),
   // reload once in light mode instead of leaving a blank screen.
@@ -1289,7 +1355,7 @@ function mirrorseaBoot() {
       return;
     }
     capAt(TIERS[TIERS.indexOf(shaderTier) + 1]);
-    try { localStorage.removeItem('mirrorsea.trying'); } catch (e) {}
+    armGuard(false);
     fail(why + ' Restarting with a simpler version...');
     setTimeout(function () { location.reload(); }, 1200);
   }
@@ -1320,7 +1386,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '34';                                    // shown in Info, to check which version is running
+  var BUILD = '36';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1584,7 +1650,7 @@ function mirrorseaBoot() {
   var QLABEL = { auto: 'Quality: Auto', sharp: 'Quality: Sharp', fast: 'Quality: Fast' };
   var quality = 'auto';
   try { var qs = localStorage.getItem('mirrorsea.quality'); if (QUALITIES.indexOf(qs) >= 0) quality = qs; } catch (e) {}
-  var step = quality === 'sharp' ? 12 : touch ? 6 : 8, ceiling = STEPS.length - 1, atNative = false;
+  var step = quality === 'sharp' ? 12 : touch ? 3 : 8, ceiling = STEPS.length - 1, atNative = false;
   function resize() {
     var w = stage.clientWidth || 320, h = stage.clientHeight || 480;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2254,7 +2320,7 @@ function mirrorseaBoot() {
   var framesDrawn = 0;
   function frame(now) {
     requestAnimationFrame(frame);
-    if (++framesDrawn === 30) { try { localStorage.removeItem('mirrorsea.trying'); } catch (e) {} }
+    if (++framesDrawn === 3) startupDone();
     var raw = tPrev ? (now - tPrev) / 1000 : 1 / 60;
     tPrev = now;
     // a frame right after the tab was hidden (or the device slept) is not a speed sample;
@@ -2466,7 +2532,65 @@ function mirrorseaBoot() {
     // scaleX, not width: moving the bar this way never makes the page re-lay itself out
     if (++meterTick % 4 === 0) for (var mb = 0; mb < 4; mb++) meterBars[mb].style.transform = 'scaleX(' + (level > 0 ? Math.min(1, band4[mb] * 1.4) : 0).toFixed(2) + ')';
   }
-  requestAnimationFrame(frame);
+
+  /* ---------- Warm-up with a loading screen ----------
+     Phones (iPhones especially) build each graphics program for their chip the first time
+     it draws, which can take a second or more each. Drawing each one once on a tiny area,
+     one step at a time with a pause between, lets the percentage update and keeps the page
+     responsive, instead of freezing on the first real frame. Each step uses the same target
+     and blending as the real frame, since those are part of what the chip builds. */
+  function afterPaint(fn) { requestAnimationFrame(function () { setTimeout(fn, 0); }); }
+  function tinyDraw(target) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.viewport(0, 0, 4, 4);
+    while (gl.getError()) {}
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    var px = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // waits until it is really built and drawn
+    return gl.getError();
+  }
+  var WARM = [
+    [12, 'Preparing the landscape. On phones this is the slow step.', function () {
+      gl.useProgram(prog); gl.uniform2f(U.uRes, 4, 4);
+      if (tinyDraw(useFbo ? fbo : null) === gl.INVALID_OPERATION) { stepDown('This device could not draw this version of the graphics.'); return false; }
+    }],
+    [75, 'Preparing the scope', function () {
+      if (!scopeProg) return;
+      gl.useProgram(scopeProg); gl.uniform2f(SU.uRes, 4, 4);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      var e = tinyDraw(useFbo ? fbo : null);
+      gl.disable(gl.BLEND);
+      if (e === gl.INVALID_OPERATION) scopeBroken = true;
+    }],
+    [88, 'Preparing the screen filter', function () {
+      if (!useFbo) return;
+      gl.useProgram(post);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, fboTex);
+      gl.uniform1i(PU.uImg, 6); gl.uniform1f(PU.uAna, 1);
+      tinyDraw(null);
+    }]
+  ];
+  function warmUp(i) {
+    if (i >= WARM.length) {
+      gl.useProgram(prog); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      loadProgress(100, 'Ready');
+      $('loader').classList.add('done');
+      setTimeout(function () { $('loader').hidden = true; }, 600);
+      tPrev = 0;
+      requestAnimationFrame(frame);
+      return;
+    }
+    loadProgress(WARM[i][0], WARM[i][1]);
+    afterPaint(function () {
+      var t0 = performance.now(), ok = WARM[i][2]();
+      bootTimes.push(WARM[i][1].split('.')[0].replace('Preparing the ', '') + ' ' + Math.round(performance.now() - t0) + ' ms');
+      if (ok === false) return;
+      loadProgress(WARM[i + 1] ? WARM[i + 1][0] - 2 : 96);
+      afterPaint(function () { warmUp(i + 1); });
+    });
+  }
+  loadProgress(10, 'Starting the graphics');
+  warmUp(0);
 
   /* ---------- Hydra ----------
      Hydra (hydra.ojack.xyz, by Olivia Jack, AGPL-3.0) runs as a layer over the visualizer.
@@ -2831,6 +2955,7 @@ function mirrorseaBoot() {
       'Frame rate: ' + (perf.fps ? Math.round(perf.fps) + ' fps' : 'measuring...') + '\n' +
       'Graphics card time: ' + (perf.gpu ? perf.gpu.toFixed(1) + ' ms per frame (aiming for under ' + perf.budget.toFixed(1) + ')' : (tq ? 'measuring...' : 'not reported by this browser')) + '\n' +
       'Stutters: ' + stutterTimes.length + ' in the last minute\n' +
+      'Startup: ' + (bootTimes.join(', ') || 'in progress') + '\n' +
       'Screen: ' + stage.clientWidth + ' x ' + stage.clientHeight + ' at ' + (window.devicePixelRatio || 1) + 'x, ' + br + '\n' +
       'Kicks detected: ' + kickD.count + (pulseMode === 'tempo' ? ' (rings follow the tempo)' : '') + '\n' +
       'Shader: ' + shaderTier + (liteMode ? ' (capped for this device; the Quality button tries the normal one again)' : '') + (scopeBroken ? ', scope unavailable' : '') + '\n' +
@@ -3159,6 +3284,7 @@ function mirrorseaBoot() {
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
     hydra: function () { return { loaded: !!hydra, on: hydraOn, msg: $('hydraMsg').textContent, cw: hydraCv.width, ch: hydraCv.height }; },
     stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, at: audioEl ? audioEl.currentTime : 0 }; } };
+  }
 }
 requestAnimationFrame(function () { setTimeout(mirrorseaBoot, 50); });
 </script>
