@@ -291,6 +291,7 @@ body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
       <select id="hydraPreset" aria-label="Hydra preset"></select>
       <button id="hydraRun" type="button" title="Run (Ctrl+Enter)">Run</button>
       <button id="hydraWhere" type="button">Shows on: Screen</button>
+      <button id="hydraPaint" type="button" title="Strobe: each face or patch of an object flashes as one piece. Wrap: the picture wraps around the objects.">On objects: Strobe</button>
       <button id="capBtn" type="button" title="Video from a capture adapter or camera, as s1">Capture device</button>
       <button id="flipBtn" type="button" title="If presets that use the visualizer's picture appear upside down, flip it">Flip picture</button>
       <select id="capSel" hidden aria-label="Capture device"></select>
@@ -357,6 +358,7 @@ uniform vec4 uOrbC;             // the 3D C: amount (0 = off), height, distance 
 uniform vec4 uOrbC2;            // its edge radius, half-thickness, glass amount (1 = the clear glass pane variant)
 uniform sampler2D uHyd;         // Hydra's latest frame, for painting onto surfaces
 uniform float uHydAmt;          // how strongly it is painted (0 = off)
+uniform float uHydFacet;        // 1: strobe (each facet of an object shows one spot of Hydra's frame), 0: wrap
 
 const float FAR = 150.0;
 const float SL = 28.0;
@@ -647,6 +649,25 @@ vec2 orbCUV(vec3 p) {
   float k = OCH / (uLogoB.y - 80.0);
   return vec2(q.x / ((uLogoB.x - 80.0) * k) + 0.5, q.y / OCH + 0.5);
 }
+// Strobe mode: a flat face shows a single spot of Hydra's frame, so it flashes as one piece.
+// Curved surfaces are cut into facets that do the same: patches by direction on the orbs
+// and curved shapes, blocks across the face of the 3D C (plus its front, back and rim).
+// Each facet looks at its own scattered spot, so neighbors flash independently.
+vec2 hydFacet(vec2 cell, float id) {
+  return vec2(hash2(cell + id * 7.31), hash2(cell.yx + id * 3.17 + 17.0)) * 0.84 + 0.08;
+}
+vec2 orbHydUV(vec3 n, float id) {
+  if (uHydFacet < 0.5) return vec2(atan(n.x, n.z) * 0.159 + 0.5 + uTime * 0.02, n.y * 0.5 + 0.5);
+  return hydFacet(floor(vec2(atan(n.x, n.z) * 0.9549 + 3.0, n.y * 1.99 + 2.0)), id);
+}
+vec2 orbCHydUV(vec3 p, vec3 n) {
+  vec2 uv = orbCUV(p);
+  if (uHydFacet < 0.5) return uv;
+  float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
+  float nz = dot(n, vec3(-sa, 0.0, ca));            // which way this point faces, in the C's own frame
+  float side = nz > 0.5 ? 0.0 : nz < -0.5 ? 1.0 : 2.0;
+  return hydFacet(floor(uv * vec2(4.0, 5.0)) + vec2(side * 11.0, 0.0), 99.0);
+}
 // Hydra's frame painted onto a surface: partly replacing its color, partly glowing
 vec3 hydraPaint(vec3 col, vec2 uv) {
   if (uHydAmt < 0.01) return col;
@@ -733,7 +754,7 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     vec3 chrome = env * uSphTint + uAur * rim * (0.15 + 0.9 * uAudio.w);
     float disp = m > 3.5 ? 0.0 : uShape.x;            // the glass shapes split light into a spectrum
     float gm = m > 3.5 ? max(uD.x, uOrbC2.z) : max(uD.x, disp);   // the glass C variant is always glass
-    vec2 huv = m > 3.5 ? orbCUV(p) : vec2(atan(n.x, n.z) * 0.159 + 0.5 + uTime * 0.02, n.y * 0.5 + 0.5);
+    vec2 huv = m > 3.5 ? orbCHydUV(p, n) : orbHydUV(n, floor(s.z / SL));
     if (gm < 0.01) return hydraPaint(chrome, huv);
     // glass bubble: see-through, a thin bright outline, iridescent sheen toward the edge
     vec3 tr = refract(rd, n, 0.7);
@@ -924,7 +945,7 @@ vec3 render(vec3 ro, vec3 rd) {
       vec3 add = refl * (F + 0.3 * rim) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w)
                + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * 0.25;
       if (uHydAmt > 0.01) {
-        vec2 cuv = orbCUV(p);
+        vec2 cuv = orbCHydUV(p, n);
         add += texture2D(uHyd, vec2(cuv.x, 1.0 - cuv.y)).rgb * 0.8 * uHydAmt;
       }
       float fk = exp(-t * uC.x);                           // fog between the camera and the glass
@@ -1444,7 +1465,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '40';                                    // shown in Info, to check which version is running
+  var BUILD = '41';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1518,7 +1539,7 @@ function mirrorseaBoot() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -2542,6 +2563,7 @@ function mirrorseaBoot() {
     gl.uniform4f(U.uD, P[41], P[42], P[43], P[44] * headAmt);
     hydAmt += ((hydraOn && hydraWhere !== 'screen' ? 1 : 0) - hydAmt) * Math.min(1, dt * 4);
     gl.uniform1f(U.uHydAmt, hydAmt < 0.005 ? 0 : hydAmt);
+    gl.uniform1f(U.uHydFacet, hydraFacet ? 1 : 0);
     // the 3D C rises out of the water when chosen and sinks away when not
     var solidC = logoMode === 'orb' || logoMode === 'glass3d';
     orbAmt += ((solidC && logoReady ? 1 : 0) - orbAmt) * Math.min(1, dt * 1.2);
@@ -2694,7 +2716,8 @@ function mirrorseaBoot() {
   var hydra = null, hydraOn = false, hydraLoading = false, hydraCv = $('hydraView');
   var hydraGood = '', hydraPending = null, hydraWatch = 0, hydraAnalog = null;
   var WHERE = ['screen', 'objects', 'both'], WHERE_LABEL = { screen: 'Shows on: Screen', objects: 'Shows on: Objects', both: 'Shows on: Both' };
-  var hydraWhere = 'screen';
+  var hydraWhere = 'screen', hydraFacet = true;
+  try { if (localStorage.getItem('mirrorsea.hydraPaint') === 'wrap') hydraFacet = false; } catch (e) {}
   try { var hw = localStorage.getItem('mirrorsea.hydraWhere'); if (WHERE.indexOf(hw) >= 0) hydraWhere = hw; } catch (e) {}
   var HYDRA_HEAD = '// Hydra over the visualizer. s0 = its picture. Ctrl+Enter to run.\n';
   var HYDRA_PRESETS = [
@@ -2937,6 +2960,13 @@ function mirrorseaBoot() {
   });
   $('capSel').addEventListener('change', function () { startVideoCapture(this.value); });
   $('hydraWhere').addEventListener('click', function () { setWhere(WHERE[(WHERE.indexOf(hydraWhere) + 1) % WHERE.length]); });
+  function setPaint(f) {
+    hydraFacet = f;
+    $('hydraPaint').textContent = 'On objects: ' + (f ? 'Strobe' : 'Wrap');
+    try { localStorage.setItem('mirrorsea.hydraPaint', f ? 'strobe' : 'wrap'); } catch (e) {}
+  }
+  $('hydraPaint').addEventListener('click', function () { setPaint(!hydraFacet); });
+  setPaint(hydraFacet);
   setWhere(hydraWhere);
   $('hydraBtn').addEventListener('click', function () { showHydraPanel(); });
   $('hydraClose').addEventListener('click', function () { showHydraPanel(false); });
@@ -3278,7 +3308,7 @@ function mirrorseaBoot() {
   function captureLook() {
     return { v: 1, scene: sceneIx, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
              analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn, hats: hatsOn,
-             hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere } : null };
+             hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere, paint: hydraFacet ? 'strobe' : 'wrap' } : null };
   }
   function applyLook(st) {
     if (typeof st.scene === 'number' && SCENES[st.scene]) setScene(st.scene, false);
@@ -3304,6 +3334,7 @@ function mirrorseaBoot() {
       $('hydraCode').value = st.hydra.code;
       $('hydraPreset').value = 'custom';
       if (WHERE.indexOf(st.hydra.where) >= 0) setWhere(st.hydra.where);
+      if (st.hydra.paint === 'strobe' || st.hydra.paint === 'wrap') setPaint(st.hydra.paint === 'strobe');
       hydraRun(st.hydra.code);
     } else if (hydraOn) setHydra(false);
   }
