@@ -340,14 +340,14 @@ uniform vec4 uOrbLv;            // the same four levels, eased slowly, for the o
 uniform vec4 uShape;            // glass shapes: amount (0 = round orbs, 1 = the ten prismatic shapes)
 uniform vec4 uRidge;            // water ridges: amount, row spacing, live distance, half width
 uniform float uHalfAz;          // half of the horizontal field of view, in radians
-uniform sampler2D uSpec, uWave; // spectrum (row 0 live, rows 1 to 64 the water ridges' history); waveform: 256 samples x 64 rows
+uniform sampler2D uSpec, uWave; // spectrum (row 0 live, rows 1 to 64 the water ridges' waveform history); waveform: 256 samples x 64 rows
 uniform float uHistRow;         // the newest row of the waveform history
 uniform vec3 uSkyTop, uSkyHor, uSunCol, uSun, uTerA, uTerB, uWater, uPilCol, uSphTint, uAur;
 uniform vec4 uA;                // terrain height, terrace, snow, cloud
 uniform vec4 uB;                // (unused since the pillars were removed), sphere size, checker, ripple
 uniform vec4 uC;                // fog density, ribbon amount, stars, flash
 uniform sampler2D uLogo, uLogoGlow; // emblem: crisp pixel mask, and a soft blurred copy for the glow
-uniform vec4 uLogoA;            // mode (0 off, 1 sky, 2 front), glitch, color split (cells), brightness
+uniform vec4 uLogoA;            // mode (0 off, 1 sky), glitch, color split (cells), brightness
 uniform vec4 uLogoB;            // texture size in texels (w, h), front scale (texels per screen unit), sky scale (texels per radian)
 uniform sampler2D uLogoSdf;     // signed distance to the emblem's outline, for the glass look
 uniform sampler2D uHead;        // the glass head artwork (black = empty)
@@ -784,22 +784,18 @@ float waveH(vec2 q, vec3 a) {
   return noise(q) * a.x + noise(q * 0.23 + 7.0) * a.y + noise(q * 3.3 + 3.0) * a.z;
 }
 
-// Water ridges: rows of spectrum lines standing on the water, like the Ridges scope look.
-// Bass is in the middle, treble toward the sides. About 42 times a second the newest
-// spectrum rises as a row far out on the water and the rows sweep in toward the camera,
-// like everything else in the scene. uRidge.z: the newest row of the history (whole part)
-// plus how far the rows have moved toward the next step (fraction). age 0 = newest.
-float ridgeH(float age, float u) {
-  float row = 1.5 + mod(floor(uRidge.z) - age + 64.0, 64.0);
-  float y = row / 65.0, x = 0.02 + u * 0.8;
-#ifdef MOBILE
-  float s = texture2D(uSpec, vec2(x, y)).r;
-#else
-  // three taps, so each ridge is a smooth curve
-  float s = texture2D(uSpec, vec2(x, y)).r * 0.5 + (texture2D(uSpec, vec2(x - 0.03, y)).r + texture2D(uSpec, vec2(x + 0.03, y)).r) * 0.25;
-#endif
-  return (0.03 + 1.0 * s * s) * (1.0 - smoothstep(0.6, 1.0, u));
+// Water ridges: rows of waveform lines standing on the water, drawn like the Ridges scope
+// look (a one-pixel glowing line from the 256-point waveform). About 42 times a second the
+// newest waveform rises as a row far out on the water and the rows sweep in toward the
+// camera, like everything else in the scene. uRidge.z: the newest row of the history (whole
+// part) plus how far the rows have moved toward the next step (fraction). age 0 = newest.
+float ridgeY(float age) { return (1.5 + mod(floor(uRidge.z) - age + 64.0, 64.0)) / 65.0; }
+float ridgeH(float y, float x) {                    // crest height at x (0 to 1 across the row)
+  float w = texture2D(uSpec, vec2(x, y)).r * 2.0 - 1.0;
+  float taper = smoothstep(0.0, 0.3, x) * smoothstep(1.0, 0.7, x);
+  return 0.5 + 0.62 * w * (0.25 + 0.75 * taper);
 }
+float glowLn(float d, float px) { return exp(-d * d / (px * px * 1.4)) + 0.1 * exp(-abs(d) / (px * 2.5)); }
 #ifdef MOBILE
 const int RIDGE_ROWS = 26;                          // phones: fewer rows, one texture read each
 #else
@@ -811,25 +807,38 @@ vec3 waterRidges(vec3 ro, vec3 rd, float tw, vec3 col) {
 #endif
   if (uRidge.x < 0.01 || rd.z < 0.02) return col;
   float S = uRidge.y, f = fract(uRidge.z);
+  float pxK = 2.0 / (uRes.y * uFocal);              // one pixel, in world units per unit of distance
+  vec3 glow = vec3(0.0);
   for (int i = 0; i < RIDGE_ROWS; i++) {
     float k = float(i);
-    float tp = (2.5 + (k + 1.0 - f) * S) / rd.z; // where the ray crosses this row's upright plane
-    if (tp > tw) break;                         // the water is hit first: nothing further is seen
+    float tp = (2.5 + (k + 1.0 - f) * S) / rd.z;    // where the ray crosses this row's upright plane
+    if (tp > tw) break;                             // the water is hit first: nothing further is seen
     vec3 p = ro + rd * tp;
-    float u = abs(p.x) / uRidge.w;
-    if (u < 1.0) {
-      float back = float(RIDGE_ROWS) - (k + 1.0 - f);          // rows from the far end
-      float h = ridgeH(float(RIDGE_ROWS - 1) - k, u) * smoothstep(0.0, 1.5, back);   // the newest row rises in, no pop
-      if (p.y < h) {                            // the ray passes under this ridge's crest: it is seen
-        float w = 0.0045 * tp + 0.012;          // line thickness, about the same on screen near and far
-        float ln = smoothstep(w, w * 0.3, h - p.y);
-        vec3 hue = mix(mix(uAur, uSunCol, u), prism(u * 0.8 + uTime * 0.05) * 1.1, uD.z);
-        vec3 c = mix(col * 0.55, hue * (1.1 + 1.6 * h), ln);
-        return mix(col, c, uRidge.x * smoothstep(2.5, 5.0, tp) * (1.0 - smoothstep(28.0, 46.0, tp)));
+    float x = 0.5 + 0.5 * p.x / uRidge.w;
+    if (x > 0.0 && x < 1.0) {
+      float back = float(RIDGE_ROWS) - (k + 1.0 - f);              // rows from the far end
+      float y = ridgeY(float(RIDGE_ROWS - 1) - k);
+      float rise = smoothstep(0.0, 1.5, back);                     // the newest row rises in, no pop
+      float h = ridgeH(y, x) * rise;
+      float px = pxK * tp;
+#ifdef MOBILE
+      float d = p.y - h;
+#else
+      float dx = 0.5 / 256.0;                                      // slope, so steep parts stay thin lines
+      float sl = (ridgeH(y, x + dx) * rise - h) / (dx * 2.0 * uRidge.w);
+      float d = (p.y - h) * inversesqrt(1.0 + sl * sl);
+#endif
+      if (d < px * 4.0) {
+        float fade = uRidge.x * smoothstep(2.5, 5.0, tp) * (1.0 - smoothstep(28.0, 46.0, tp))
+                   * smoothstep(0.0, 0.06, x) * smoothstep(1.0, 0.94, x);
+        float z = clamp(k / float(RIDGE_ROWS), 0.0, 1.0);
+        vec3 hue = mix(mix(uAur, uSunCol, abs(2.0 * x - 1.0)), prism(x * 0.8 + z * 0.3 + uTime * 0.05) * 1.1, uD.z);
+        glow += hue * 1.5 * glowLn(d, px) * fade * (1.0 - z * 0.5);
+        if (d < 0.0) return mix(col, col * 0.6, fade) + glow;   // under this crest: the rows behind are hidden
       }
     }
   }
-  return col;
+  return col + glow;
 }
 
 // Everything after the main march: the hit surface, the sky, or the water with its reflection.
@@ -944,10 +953,6 @@ void main() {
   up = cross(fw, rt);
   vec3 rd = normalize(uv.x * rt + uv.y * up + uFocal * fw);
 
-  vec4 FL = vec4(0.0);
-#ifndef T_NOLOGO
-  if (uLogoA.x > 1.5) FL = logoAt(uv * uLogoB.z + uLogoB.xy * 0.5);
-#endif
   vec3 col;
   if (uScope.x > 1.5) {
     col = vec3(0.0);                              // the scope on its own: no landscape to draw
@@ -966,10 +971,6 @@ void main() {
   col = mix(vec3(lum), col, 1.15);
   vec2 sc = gl_FragCoord.xy / uRes;
   col *= 0.72 + 0.28 * pow(16.0 * sc.x * sc.y * (1.0 - sc.x) * (1.0 - sc.y), 0.18);
-  if (uLogoA.x > 1.5) {
-    col *= 0.5;                                   // dim the scene so the emblem reads
-    col = max(col * (1.0 - FL.w), min(FL.rgb, vec3(1.0))) + FL.rgb * 0.15 * (1.0 - FL.w);
-  }
   col += (hash2(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
@@ -1386,7 +1387,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '37';                                    // shown in Info, to check which version is running
+  var BUILD = '39';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1483,7 +1484,8 @@ function mirrorseaBoot() {
   var ridgeOn = true, ridgeAmt = 1, ridgeNewest = 0, ridgeClock = 0, RIDGE_S = 1.15, RIDGE_RATE = 42;   // rows per second
   try { if (localStorage.getItem('mirrorsea.ridges') === 'off') { ridgeOn = false; ridgeAmt = 0; } } catch (e) {}
   gl.activeTexture(gl.TEXTURE0);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 64, 65, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array(64 * 65));
+  var RW = 256, spec256 = new Uint8Array(RW), ridgeRow = new Uint8Array(RW);   // 256 wide: rows 1 to 64 hold waveforms
+  (function () { var z = new Uint8Array(RW * 65); z.fill(128, RW); gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, RW, 65, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, z); })();
   (function () {                                      // waveform: 256 samples x 64 frames of history
     var t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
@@ -1630,9 +1632,9 @@ function mirrorseaBoot() {
     var ss = localStorage.getItem('mirrorsea.scope'); if (SCOPE_SHOW.indexOf(ss) >= 0) scopeShow = ss;
     var sl = parseInt(localStorage.getItem('mirrorsea.scopeLook'), 10); if (sl >= 0 && sl < SCOPE_LOOKS.length) scopeLook = sl;
   } catch (e) {}
-  var LOGO_MODES = ['orb', 'glass3d', 'pixel-sky', 'pixel-front', 'off'];
-  var LOGO_LABEL = { orb: 'Logo: Orb C (3D)', glass3d: 'Logo: Glass C (3D)', 'pixel-sky': 'Logo: Pixel sky', 'pixel-front': 'Logo: Pixel front', off: 'Logo: Off' };
-  var logoMode = 'orb', glitch = 0, orbAmt = 0, paneAmt = 0;
+  var LOGO_MODES = ['orb', 'glass3d', 'pixel-sky', 'off'];
+  var LOGO_LABEL = { orb: 'Logo: Orb C (3D)', glass3d: 'Logo: Glass C (3D)', 'pixel-sky': 'Logo: Pixel sky', off: 'Logo: Off' };
+  var logoMode = 'orb', glitch = 0, orbAmt = 0, paneAmt = 0, headAmt = 1;
   try {
     var lm = localStorage.getItem('mirrorsea.logo');
     if (LOGO_MODES.indexOf(lm) >= 0) logoMode = lm;
@@ -2451,8 +2453,10 @@ function mirrorseaBoot() {
       Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08)))];
     gl.uniform4f(U.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
     glitch *= Math.exp(-dt * 7);
-    var lmode = !logoReady ? 0 : /sky$/.test(logoMode) ? 1 : /front$/.test(logoMode) ? 2 : 0;
-    gl.uniform4f(U.uD, P[41], P[42], P[43], P[44]);
+    var lmode = !logoReady ? 0 : logoMode === 'pixel-sky' ? 1 : 0;
+    // the glass head stays out of the sky when the logo is the pixel C in the sky
+    headAmt += ((logoMode === 'pixel-sky' ? 0 : 1) - headAmt) * Math.min(1, dt * 3);
+    gl.uniform4f(U.uD, P[41], P[42], P[43], P[44] * headAmt);
     hydAmt += ((hydraOn && hydraWhere !== 'screen' ? 1 : 0) - hydAmt) * Math.min(1, dt * 4);
     gl.uniform1f(U.uHydAmt, hydAmt < 0.005 ? 0 : hydAmt);
     // the 3D C rises out of the water when chosen and sinks away when not
@@ -2473,12 +2477,19 @@ function mirrorseaBoot() {
     gl.uniform4f(U.uLogoB, LW, LH, frontScale, logoInnerH / (0.42 * fit));
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex);
-    // water ridges: a new row of spectrum RIDGE_RATE times a second, whatever the frame rate
+    for (var si = 0; si < RW; si++) {                 // the live spectrum, stretched from 64 to 256 across
+      var sx = Math.min(63, Math.max(0, (si + 0.5) * 64 / RW - 0.5)), s0 = Math.floor(sx), s1 = Math.min(63, s0 + 1);
+      spec256[si] = specTex[s0] + (specTex[s1] - specTex[s0]) * (sx - s0);
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, RW, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, spec256);
+    // water ridges: a new row of waveform RIDGE_RATE times a second, whatever the frame rate,
+    // with the same automatic gain as the scope, so quiet passages still show shape
+    var rGain = Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08)));
+    for (var ri = 0; ri < RW; ri++) ridgeRow[ri] = Math.max(0, Math.min(255, 128 + (waveTex[ri] - 128) * rGain));
     ridgeClock += dt * RIDGE_RATE;
     for (var rs = 0; ridgeClock >= 1; rs++) {
       ridgeClock -= 1;
-      if (rs < 8) { ridgeNewest = (ridgeNewest + 1) % 64; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1 + ridgeNewest, 64, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, specTex); }
+      if (rs < 8) { ridgeNewest = (ridgeNewest + 1) % 64; gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1 + ridgeNewest, RW, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, ridgeRow); }
     }
     ridgeAmt += ((ridgeOn ? 1 : 0) - ridgeAmt) * Math.min(1, dt * 2);
     gl.uniform4f(U.uRidge, ridgeAmt, RIDGE_S, ridgeNewest + Math.min(ridgeClock, 0.999), 7.0);
