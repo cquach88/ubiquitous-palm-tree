@@ -351,7 +351,9 @@ uniform vec4 uC;                // fog density, ribbon amount, stars, flash
 uniform sampler2D uLogo, uLogoGlow; // emblem: crisp pixel mask, and a soft blurred copy for the glow
 uniform vec4 uLogoA;            // mode (0 off, 1 sky), glitch, color split (cells), brightness
 uniform vec4 uLogoB;            // texture size in texels (w, h), front scale (texels per screen unit), sky scale (texels per radian)
-uniform sampler2D uLogoSdf;     // signed distance to the emblem's outline, for the glass look
+uniform sampler2D uLogoSdf;     // signed distance to the 3D C's outline (the logo's, or the Prismatic C model's)
+uniform vec4 uCB;               // that outline texture's size in texels (w, h), the model's caustics amount
+uniform sampler2D uCaus;        // the Prismatic C model's baked spectral caustics (its front, as the model renders)
 uniform sampler2D uHead;        // the glass head artwork (black = empty)
 uniform vec4 uD;                // glass spheres, (unused), prism ribbon, glass head backdrop (per scene)
 uniform vec4 uOrbC;             // the 3D C: amount (0 = off), height, distance ahead of the camera, turn (radians)
@@ -437,7 +439,7 @@ vec4 logoAt(vec2 c) {
   return vec4(core * uLogoA.w, a) + vec4(mix(vec3(1.0), uAur * 2.0, 0.5) * glow * 0.35 * uLogoA.w, 0.0);
 }
 
-float sdfAt(vec2 c) { return texture2D(uLogoSdf, c / uLogoB.xy).r * 40.0 - 10.0; }
+float sdfAt(vec2 c) { return texture2D(uLogoSdf, c / uCB.xy).r * 40.0 - 10.0; }
 
 vec3 hazeCol(vec3 rd) {
   vec2 a = normalize(rd.xz + vec2(1e-5));
@@ -629,11 +631,11 @@ float sdOrbC(vec3 p) {
   vec3 q = p - vec3(0.0, uOrbC.y, uCamZ + uOrbC.z);
   float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
   q.xz = vec2(ca * q.x - sa * q.z, sa * q.x + ca * q.z);
-  float k = OCH / (uLogoB.y - 80.0);                // world units per texel (logo.png has 40 texels of padding)
-  vec3 bq = abs(q) - vec3(0.5 * (uLogoB.x - 80.0) * k + 0.1, 0.5 * OCH + 0.1, 0.4);
+  float k = OCH / (uCB.y - 80.0);                   // world units per texel (the outline has 40 texels of padding)
+  vec3 bq = abs(q) - vec3(0.5 * (uCB.x - 80.0) * k + 0.1, 0.5 * OCH + 0.1, 0.4);
   float db = length(max(bq, 0.0)) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
   if (db > 0.3) return db;                          // far from it: a cheap box is enough
-  float din = sdfAt(q.xy / k + uLogoB.xy * 0.5) * k;   // distance inside the outline (negative outside)
+  float din = sdfAt(q.xy / k + uCB.xy * 0.5) * k;   // distance inside the outline (negative outside)
   float R = uOrbC2.x, T = uOrbC2.y;                 // rounding radius at the edges, half-thickness
   if (din <= 0.0) return length(vec2(din, abs(q.z))) * 0.8;
   float u = clamp(din / R, 0.0, 1.0);
@@ -646,8 +648,8 @@ vec2 orbCUV(vec3 p) {
   vec3 q = p - vec3(0.0, uOrbC.y, uCamZ + uOrbC.z);
   float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
   q.x = ca * q.x - sa * q.z;
-  float k = OCH / (uLogoB.y - 80.0);
-  return vec2(q.x / ((uLogoB.x - 80.0) * k) + 0.5, q.y / OCH + 0.5);
+  float k = OCH / (uCB.y - 80.0);
+  return vec2(q.x / ((uCB.x - 80.0) * k) + 0.5, q.y / OCH + 0.5);
 }
 // Strobe mode: a flat face shows a single spot of Hydra's frame, so it flashes as one piece.
 // Curved surfaces are cut into facets that do the same: patches by direction on the orbs
@@ -664,7 +666,7 @@ vec2 orbCHydUV(vec3 p, vec3 n) {
   vec2 uv = orbCUV(p);
   if (uHydFacet < 0.5) return uv;
   float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
-  float nz = dot(n, vec3(-sa, 0.0, ca));            // which way this point faces, in the C's own frame
+  float nz = dot(n, vec3(sa, 0.0, ca));             // which way this point faces, in the C's own frame
   float side = nz > 0.5 ? 0.0 : nz < -0.5 ? 1.0 : 2.0;
   return hydFacet(floor(uv * vec2(4.0, 5.0)) + vec2(side * 11.0, 0.0), 99.0);
 }
@@ -943,7 +945,14 @@ vec3 render(vec3 ro, vec3 rd) {
       vec3 refl = rr.y > 0.0 ? skyBase(rr) : mix(uWater, skyBase(vec3(rr.x, -rr.y, rr.z)), 0.5);
       float F = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
       vec3 add = refl * (F + 0.3 * rim) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w)
-               + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * 0.25;
+               + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * (0.25 + 0.5 * uCB.z);
+      if (uCB.z > 0.01) {
+        // Prismatic C: the model's own baked spectral caustics glow from inside the glass,
+        // shifting a little with the angle and brightening with the music
+        vec2 cu = orbCUV(p) + n.xy * vec2(0.006, 0.004);
+        vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
+        add += cs * cs * 1.5 * uCB.z * (0.7 + 0.9 * uAudio.w + 0.6 * uHit.x);
+      }
       if (uHydAmt > 0.01) {
         vec2 cuv = orbCHydUV(p, n);
         add += texture2D(uHyd, vec2(cuv.x, 1.0 - cuv.y)).rgb * 0.8 * uHydAmt;
@@ -1465,7 +1474,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '42';                                    // shown in Info, to check which version is running
+  var BUILD = '43';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1539,7 +1548,7 @@ function mirrorseaBoot() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uCB', 'uCaus', 'uHead', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -1583,6 +1592,49 @@ function mirrorseaBoot() {
      split is drawn live, so it can widen on the beat. Replace logo.png with any other
      black and white image to change the emblem. */
   var LPAD = 40, LW = 1, LH = 1, logoInnerW = 1, logoInnerH = 1, logoReady = false;
+  // The 3D C's outline: the logo's, or the Prismatic C model's (prismatic-c.png, its front
+  // silhouette at the same pixel scale). Only one is built at a time; switching between them
+  // happens while the C is under the water.
+  var cMasks = { logo: null, model: null }, cBuilt = null, CW = 1, CH = 1;
+  function maskFrom(img) {
+    var w = img.naturalWidth, h = img.naturalHeight, W = w + 2 * LPAD, H = h + 2 * LPAD;
+    var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    var c2 = cv.getContext('2d'); c2.drawImage(img, 0, 0);
+    var src = c2.getImageData(0, 0, w, h).data, px = new Uint8Array(W * H);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var o = (y * w + x) * 4;
+      if ((src[o] + src[o + 1] + src[o + 2]) / 3 * (src[o + 3] / 255) > 127) px[(H - 1 - LPAD - y) * W + x + LPAD] = 255;
+    }
+    return { px: px, w: W, h: H };
+  }
+  function buildC(which) {
+    var mk = cMasks[which]; if (!mk) return false;
+    buildSdf(mk.px, mk.w, mk.h); CW = mk.w; CH = mk.h; cBuilt = which; return true;
+  }
+  (function () {
+    var img = new Image();
+    img.onload = function () { cMasks.model = maskFrom(img); };
+    img.src = 'prismatic-c.png';
+  })();
+  // its caustics texture, on a unit of its own when the device has one to spare (nearly all do)
+  var causReady = false, causUnit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > 8 ? 8 : -1;
+  if (causUnit > 0) (function () {
+    var tx = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + causUnit);
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    var img = new Image();
+    img.onload = function () {
+      gl.activeTexture(gl.TEXTURE0 + causUnit); gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+      causReady = true;
+    };
+    img.src = 'prismatic-c-caustics.jpg';
+  })();
   function logoTex(unit, w, h, data, filter) {
     var tx = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -1625,17 +1677,17 @@ function mirrorseaBoot() {
       }
       logoTex(2, LW, LH, px, gl.NEAREST);
       logoTex(3, LW, LH, out, gl.LINEAR);
-      buildSdf(px);
+      cMasks.logo = { px: px, w: LW, h: LH };
       logoReady = true;
     };
     img.src = 'logo.png';
   })();
   // Signed distance to the emblem's outline (positive inside), at 3x the mask's resolution,
   // with corners softened slightly like the glass render. Stored as (d + 10) / 40 in texels.
-  function buildSdf(px) {
-    var K = 3, W = LW * K, H = LH * K, x, y, i, k;
+  function buildSdf(px, PW, PH) {
+    var K = 3, W = PW * K, H = PH * K, x, y, i, k;
     var m = new Float32Array(W * H);
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) m[y * W + x] = px[((y / K) | 0) * LW + ((x / K) | 0)] ? 1 : 0;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) m[y * W + x] = px[((y / K) | 0) * PW + ((x / K) | 0)] ? 1 : 0;
     var R = 6, sg = 2.4, ker = [], ks = 0, tmp = new Float32Array(W * H);
     for (k = -R; k <= R; k++) { var v0 = Math.exp(-k * k / (2 * sg * sg)); ker.push(v0); ks += v0; }
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
@@ -1670,7 +1722,7 @@ function mirrorseaBoot() {
     for (x = 0; x < W; x++) { for (y = 0; y < H; y++) f[y] = g[y * W + x]; edt1(f, H, d, v, z); for (y = 0; y < H; y++) g[y * W + x] = d[y]; }
     for (y = 0; y < H; y++) { for (x = 0; x < W; x++) f[x] = g[y * W + x]; edt1(f, W, d, v, z); for (x = 0; x < W; x++) g[y * W + x] = d[x]; }
   }
-  gl.uniform1i(U.uLogo, 2); gl.uniform1i(U.uLogoGlow, 3); gl.uniform1i(U.uLogoSdf, 4); gl.uniform1i(U.uHead, 5);
+  gl.uniform1i(U.uLogo, 2); gl.uniform1i(U.uLogoGlow, 3); gl.uniform1i(U.uLogoSdf, 4); gl.uniform1i(U.uHead, 5); if (causUnit > 0) gl.uniform1i(U.uCaus, causUnit);
   gl.uniform1i(U.uHyd, 7);
   var hydTex = gl.createTexture();                    // Hydra's frame, for painting on objects
   gl.activeTexture(gl.TEXTURE7);
@@ -1710,11 +1762,12 @@ function mirrorseaBoot() {
     var ss = localStorage.getItem('mirrorsea.scope'); if (SCOPE_SHOW.indexOf(ss) >= 0) scopeShow = ss;
     var sl = parseInt(localStorage.getItem('mirrorsea.scopeLook'), 10); if (sl >= 0 && sl < SCOPE_LOOKS.length) scopeLook = sl;
   } catch (e) {}
-  var LOGO_MODES = ['orb', 'glass3d', 'pixel-sky', 'off'];
-  var LOGO_LABEL = { orb: 'Logo: Orb C (3D)', glass3d: 'Logo: Glass C (3D)', 'pixel-sky': 'Logo: Pixel sky', off: 'Logo: Off' };
-  var logoMode = 'orb', glitch = 0, orbAmt = 0, paneAmt = 0, headAmt = 1;
+  var LOGO_MODES = ['prismatic', 'orb', 'glass3d', 'pixel-sky', 'off'];
+  var LOGO_LABEL = { prismatic: 'Logo: Prismatic C (3D)', orb: 'Logo: Orb C (3D)', glass3d: 'Logo: Glass C (3D)', 'pixel-sky': 'Logo: Pixel sky', off: 'Logo: Off' };
+  var logoMode = 'prismatic', glitch = 0, orbAmt = 0, paneAmt = 0, causAmt = 0, headAmt = 1;
   try {
     var lm = localStorage.getItem('mirrorsea.logo');
+    if (!localStorage.getItem('mirrorsea.prismaticIntro')) { localStorage.setItem('mirrorsea.prismaticIntro', '1'); lm = 'prismatic'; }
     if (LOGO_MODES.indexOf(lm) >= 0) logoMode = lm;
   } catch (e) {}
 
@@ -2567,11 +2620,20 @@ function mirrorseaBoot() {
     gl.uniform1f(U.uHydAmt, hydAmt < 0.005 ? 0 : hydAmt);
     gl.uniform1f(U.uHydFacet, hydraFacet ? 1 : 0);
     // the 3D C rises out of the water when chosen and sinks away when not
-    var solidC = logoMode === 'orb' || logoMode === 'glass3d';
-    orbAmt += ((solidC && logoReady ? 1 : 0) - orbAmt) * Math.min(1, dt * 1.2);
-    // switching between the two 3D Cs morphs the shape and the material
-    paneAmt += ((logoMode === 'glass3d' ? 1 : 0) - paneAmt) * Math.min(1, dt * 3);
-    gl.uniform4f(U.uOrbC2, 0.34 + (0.14 - 0.34) * paneAmt, 0.30 + (0.24 - 0.30) * paneAmt, paneAmt, 0);
+    var solidC = logoMode === 'orb' || logoMode === 'glass3d' || logoMode === 'prismatic';
+    // which outline the C needs; a change waits until the C has sunk, then it rises as the new one
+    var wantC = logoMode === 'prismatic' && cMasks.model ? 'model' : 'logo';
+    if (cBuilt === null && cMasks.logo) buildC(wantC);
+    var swapC = cBuilt !== null && wantC !== cBuilt && cMasks[wantC];
+    if (swapC && orbAmt < 0.02) { buildC(wantC); swapC = false; }
+    orbAmt += ((solidC && cBuilt !== null && !swapC ? 1 : 0) - orbAmt) * Math.min(1, dt * (swapC ? 2.5 : 1.2));
+    // switching between the 3D Cs morphs the shape and the material
+    paneAmt += ((logoMode === 'glass3d' || logoMode === 'prismatic' ? 1 : 0) - paneAmt) * Math.min(1, dt * 3);
+    causAmt += ((logoMode === 'prismatic' && cBuilt === 'model' ? 1 : 0) - causAmt) * Math.min(1, dt * 3);
+    // the model's profile: a flat slab of glass with rounded edges, about 7% as thick as it is tall
+    var cR = 0.34 + (0.14 - 0.34) * paneAmt, cT = 0.30 + (0.24 - 0.30) * paneAmt;
+    gl.uniform4f(U.uOrbC2, cR + (0.16 - cR) * causAmt, cT + (0.28 - cT) * causAmt, paneAmt, 0);
+    gl.uniform4f(U.uCB, CW, CH, causReady ? causAmt : 0, 0);
     var sink = 1 - orbAmt;
     gl.uniform4f(U.uOrbC, orbAmt < 0.002 ? 0 : 1,
       4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6),
