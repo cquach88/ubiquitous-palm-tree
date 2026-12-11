@@ -677,10 +677,18 @@ vec3 hydraPaint(vec3 col, vec2 uv) {
   return mix(col, h * 1.15, 0.7 * uHydAmt) + h * 0.25 * uHydAmt;
 }
 
+// Surface directions from four samples at the corners of a tetrahedron, in a loop, so each
+// shape's distance function is written into the shader once here instead of four times.
+vec3 tetra(int j) { return j == 0 ? vec3(1.0, -1.0, -1.0) : j == 1 ? vec3(-1.0, -1.0, 1.0) : j == 2 ? vec3(-1.0, 1.0, -1.0) : vec3(1.0); }
 vec3 orbCNormal(vec3 p) {
-  vec2 e = vec2(0.004, 0.0);
-  return normalize(vec3(sdOrbC(p + e.xyy) - sdOrbC(p - e.xyy), sdOrbC(p + e.yxy) - sdOrbC(p - e.yxy),
-                        sdOrbC(p + e.yyx) - sdOrbC(p - e.yyx)));
+  vec3 n = vec3(0.0);
+  for (int j = 0; j < 4; j++) { vec3 e = tetra(j); n += e * sdOrbC(p + e * 0.004); }
+  return normalize(n);
+}
+vec3 orbNormal(vec3 p, vec4 s) {
+  vec3 n = vec3(0.0);
+  for (int j = 0; j < 4; j++) { vec3 e = tetra(j); n += e * sdOrb(p + e * 0.004, s); }
+  return normalize(n);
 }
 
 float map(vec3 p, out float m) {
@@ -742,8 +750,7 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
       n = orbCNormal(p);
       s = vec4(0.0, 0.0, 17.0, 1.0);
     } else if (uShape.x > 0.01) {
-      vec2 e = vec2(0.004, -0.004);
-      n = normalize(e.xyy * sdOrb(p + e.xyy, s) + e.yyx * sdOrb(p + e.yyx, s) + e.yxy * sdOrb(p + e.yxy, s) + e.xxx * sdOrb(p + e.xxx, s));
+      n = orbNormal(p, s);
     } else {
       n = normalize(p - s.xyz);
     }
@@ -781,8 +788,7 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
         if (di < 0.002) break;
         pi += ti * max(di, 0.01);
       }
-      vec2 e2 = vec2(0.004, -0.004);
-      vec3 nb = normalize(e2.xyy * sdOrb(pi + e2.xyy, s) + e2.yyx * sdOrb(pi + e2.yyx, s) + e2.yxy * sdOrb(pi + e2.yxy, s) + e2.xxx * sdOrb(pi + e2.xxx, s));
+      vec3 nb = orbNormal(pi, s);
       vec3 oR = refract(ti, -nb, 1.38), oG = refract(ti, -nb, 1.49), oB = refract(ti, -nb, 1.62);
       vec3 tirD = reflect(ti, -nb);
       oR = dot(oR, oR) < 0.01 ? tirD : oR; oG = dot(oG, oG) < 0.01 ? tirD : oG; oB = dot(oB, oB) < 0.01 ? tirD : oB;
@@ -866,42 +872,47 @@ vec3 waterRidges(vec3 ro, vec3 rd, float tw, vec3 col) {
 }
 
 // Everything after the main march: the hit surface, the sky, or the water with its reflection.
+// The surface shading and the sky each appear once in here (an object seen directly and one
+// seen in the water share the same call), which keeps the shader much quicker to compile.
 vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float HB) {
-  if (m > 0.5 && t <= tmax) return fogged(shade(ro + rd * t, rd, m, t), rd, t);
-  if (tw < 0.0) return sky(rd);
-
-  vec3 pw = ro + rd * tw;
-  vec2 q = pw.xz * 0.9 + vec2(0.0, uTime * 0.6);
-  // Waves by frequency: bass and kicks raise long swells, the mids drive the ripples, and
-  // treble and hi-hats add fine glitter close to the camera.
-  float wet = uB.w * (1.0 - uB.z) / (1.0 + tw * 0.06);
-  vec3 wa = wet * vec3(0.5 + uAudio.y,
-                       3.0 * (0.3 + 2.0 * uAudio.x + 2.2 * uAudio.w),
-                       0.5 * (0.15 + 1.6 * uAudio.z + 1.8 * uHit.y) * (1.0 - smoothstep(18.0, 55.0, tw)));
-  float e = 0.15;
-  vec3 n = normalize(vec3(waveH(q + vec2(e, 0.0), wa) - waveH(q - vec2(e, 0.0), wa), 1.0,
-                          waveH(q + vec2(0.0, e), wa) - waveH(q - vec2(0.0, e), wa)));
-  vec3 rr = reflect(rd, n);
-  rr.y = abs(rr.y) + 0.004;
-  rr = normalize(rr);
-  float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
-
-  vec3 refl;
-#ifdef T_NOREFL
-  if (false) {
-#else
-  if (tw < FAR) {
+  bool direct = m > 0.5 && t <= tmax;
+  bool water = !direct && tw >= 0.0;
+  bool hit = direct;
+  vec3 sp = ro + rd * t, sd = rd;                   // the surface to shade, and the ray that saw it
+  float sm = m, st = t, sf = t;
+  vec3 pw = ro + rd * max(tw, 0.0), rr = rd;
+  float fres = 0.0;
+  if (water) {
+    vec2 q = pw.xz * 0.9 + vec2(0.0, uTime * 0.6);
+    // Waves by frequency: bass and kicks raise long swells, the mids drive the ripples, and
+    // treble and hi-hats add fine glitter close to the camera.
+    float wet = uB.w * (1.0 - uB.z) / (1.0 + tw * 0.06);
+    vec3 wa = wet * vec3(0.5 + uAudio.y,
+                         3.0 * (0.3 + 2.0 * uAudio.x + 2.2 * uAudio.w),
+                         0.5 * (0.15 + 1.6 * uAudio.z + 1.8 * uHit.y) * (1.0 - smoothstep(18.0, 55.0, tw)));
+    float e = 0.15;
+    vec3 n = normalize(vec3(waveH(q + vec2(e, 0.0), wa) - waveH(q - vec2(e, 0.0), wa), 1.0,
+                            waveH(q + vec2(0.0, e), wa) - waveH(q - vec2(0.0, e), wa)));
+    rr = reflect(rd, n);
+    rr.y = abs(rr.y) + 0.004;
+    rr = normalize(rr);
+    fres = 0.04 + 0.96 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);
+#ifndef T_NOREFL
+    if (tw < FAR) {
+      float m2;
+      vec3 o2 = pw + vec3(0.0, 0.03, 0.0);
+      float tmax2 = min(FAR, (HB - 0.03) / rr.y);
+      // distant water is mostly fog: fewer reflection steps there
+      float t2 = march(o2, rr, tmax2, int(mix(40.0, 20.0, smoothstep(12.0, 60.0, tw))), m2);
+      if (m2 > 0.5 && t2 <= tmax2) { hit = true; sp = o2 + rr * t2; sd = rr; sm = m2; st = tw + t2; sf = t2; }
+    }
 #endif
-    float m2;
-    vec3 o2 = pw + vec3(0.0, 0.03, 0.0);
-    float tmax2 = min(FAR, (HB - 0.03) / rr.y);
-    // distant water is mostly fog: fewer reflection steps there
-    float t2 = march(o2, rr, tmax2, int(mix(40.0, 20.0, smoothstep(12.0, 60.0, tw))), m2);
-    if (m2 > 0.5 && t2 <= tmax2) refl = fogged(shade(o2 + rr * t2, rr, m2, tw + t2), rr, t2);
-    else refl = sky(rr);
-  } else {
-    refl = sky(rr);
   }
+  vec3 c;
+  if (hit) c = fogged(shade(sp, sd, sm, st), sd, sf);
+  else c = sky(water ? rr : rd);
+  if (!water) return c;
+  vec3 refl = c;
 
   vec3 amb = mix(uSkyHor, uSkyTop, 0.5);
   // checker fades out sooner so distant tiles do not crawl
@@ -926,13 +937,17 @@ vec3 render(vec3 ro, vec3 rd) {
   if (rd.y < 0.0) { tw = -ro.y / rd.y; tmax = min(tmax, tw); }
   else if (rd.y > 0.0) { tmax = min(tmax, (HB - ro.y) / rd.y); }
   // (T_ switches are only set by the graphics check page, diag.html, to find a part a device rejects)
+  // The march is written once and run at most twice (once more after passing through the
+  // glass C), so the shader carries one copy of it.
 #ifdef T_NOMARCH
   t = tmax + 1.0; m = 0.0;
 #else
-  t = march(ro, rd, tmax, 84, m);
-#endif
-#ifndef T_NOGLASSC
-  if (m > 3.5 && uOrbC2.z > 0.5 && t <= tmax) {
+  for (int pass = 0; pass < 2; pass++) {
+    t = march(ro, rd, tmax, pass == 0 ? 84 : 64, m);
+#ifdef T_NOGLASSC
+    break;
+#else
+    if (pass > 0 || !(m > 3.5 && uOrbC2.z > 0.5 && t <= tmax)) break;
       vec3 p = ro + rd * t;
       vec3 n = orbCNormal(p);
       float ndv = max(dot(n, -rd), 0.0);
@@ -965,7 +980,7 @@ vec3 render(vec3 ro, vec3 rd) {
       tmax = FAR; tw = -1.0;
       if (rd.y < 0.0) { tw = -ro.y / rd.y; tmax = min(tmax, tw); }
       else if (rd.y > 0.0) { tmax = min(tmax, (HB - ro.y) / rd.y); }
-      t = march(ro, rd, tmax, 64, m);
+#endif
   }
 #endif
   return renderHit(ro, rd, t, m, tmax, tw, HB) * gMul + gAdd;
@@ -1407,8 +1422,12 @@ function mirrorseaBoot() {
   function buildFrom(tier) {
     var b = startProg(tier), t0 = performance.now(), pct = 3;
     (function wait() {
+      if (gl.isContextLost()) return;                 // the context-lost handler takes it from here
       if (!progReady(b)) {
-        pct = Math.min(9, pct + 0.15); loadProgress(pct);
+        var secs = (performance.now() - t0) / 1000;
+        if (secs > 30) { stepDown('Building the graphics took too long on this device.'); return; }
+        pct = Math.min(9, pct + 0.15);
+        loadProgress(pct, secs > 3 ? 'Building the shaders (' + Math.round(secs) + ' s)' : null);
         setTimeout(wait, 40); return;
       }
       try { prog = finishProg(b); }
@@ -1427,16 +1446,8 @@ function mirrorseaBoot() {
     })();
   }
   var bootTimes = [];
-  loadProgress(3, 'Building the shaders');
-  buildFrom(shaderTier);
-
-  function bootRest() {
-  setStatus(guardNote || 'Pick a music source. The mic works on any phone or computer.');
-  // If the device drops the graphics context (iPhones do this when a frame takes too long),
-  // reload once in light mode instead of leaving a blank screen.
-  // A tier the device cannot draw (its graphics compiler rejects it at the first draw, as
-  // iPhones did with the old combined shader) or that makes it drop the context: step down
-  // one tier and reload.
+  // A tier the device cannot build in time, cannot draw, or that makes it drop the graphics
+  // context (during loading too): step down one tier and reload.
   function stepDown(why) {
     if (shaderTier === 'light') {
       fail(why + ' Even the simplest version did not work. Please open diag.html (the graphics check) and send its results.');
@@ -1447,10 +1458,36 @@ function mirrorseaBoot() {
     fail(why + ' Restarting with a simpler version...');
     setTimeout(function () { location.reload(); }, 1200);
   }
+  // A lost graphics context: phones drop it for pages in the background, which is no fault
+  // of this version, so that only restarts the page when it is back on screen. Otherwise the
+  // first loss restarts the same version; a second within two minutes steps down a tier.
+  var lostHidden = false;
+  function restartSame(why) {
+    armGuard(false);
+    fail(why + ' Restarting...');
+    setTimeout(function () { location.reload(); }, 1200);
+  }
   canvas.addEventListener('webglcontextlost', function (e) {
     e.preventDefault();
-    stepDown('The graphics chip stopped responding.');
+    if (document.hidden) { lostHidden = true; return; }
+    var now = Date.now(), prev = 0;
+    try { prev = +sessionStorage.getItem('mirrorsea.lostAt') || 0; sessionStorage.setItem('mirrorsea.lostAt', String(now)); } catch (err) {}
+    if (now - prev < 120000) stepDown('The graphics chip stopped responding again.');
+    else restartSame('The graphics chip reset.');
   });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && lostHidden) restartSame('The graphics were released while the page was in the background.');
+  });
+  loadProgress(3, 'Building the shaders');
+  buildFrom(shaderTier);
+
+  function bootRest() {
+  setStatus(guardNote || 'Pick a music source. The mic works on any phone or computer.');
+  // If the device drops the graphics context (iPhones do this when a frame takes too long),
+  // reload once in light mode instead of leaving a blank screen.
+  // A tier the device cannot draw (its graphics compiler rejects it at the first draw, as
+  // iPhones did with the old combined shader) or that makes it drop the context: step down
+  // one tier and reload.
   gl.useProgram(prog);
   var buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -1474,7 +1511,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '43';                                    // shown in Info, to check which version is running
+  var BUILD = '44';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
