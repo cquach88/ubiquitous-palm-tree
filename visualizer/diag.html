@@ -78,7 +78,7 @@ canvas { width: 64px; height: 64px; border: 1px solid #2a3040; margin-top: 12px;
     f3('uSkyTop', 0.2, 0.3, 0.6); f3('uSkyHor', 0.8, 0.6, 0.6); f3('uSunCol', 1, 0.8, 0.6); f3('uSun', 0.2, 0.2, 0.96);
     f3('uWater', 0.2, 0.3, 0.4); f3('uTerA', 0.5, 0.3, 0.2); f3('uTerB', 0.3, 0.4, 0.2); f3('uAur', 0.3, 1, 0.8); f3('uSphTint', 1, 1, 1);
     f4('uA', 2.2, 0.5, 0.5, 1); f4('uB', 0, 1, 0, 1); f4('uC', 0.02, 1, 0, 0); f4('uShape', 1, 0, 0, 0); f4('uRidge', 1, 1.15, 3.5, 7); f4('uCB', 317, 434, 0, 0);
-    ['uSpec', 'uWave', 'uLogo', 'uLogoGlow', 'uLogoSdf', 'uCaus', 'uHyd'].forEach(function (n, i) { var l = u(n); if (l) gl.uniform1i(l, [0, 1, 2, 3, 4, 5, 7][i]); });
+    ['uSpec', 'uWave', 'uLogo', 'uLogoGlow', 'uLogoSdf', 'uStudio', 'uHyd'].forEach(function (n, i) { var l = u(n); if (l) gl.uniform1i(l, [0, 1, 2, 3, 4, 5, 7][i]); });
   }
 
   fetch('index.html?diag=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
