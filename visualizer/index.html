@@ -354,6 +354,14 @@ uniform vec4 uLogoB;            // texture size in texels (w, h), front scale (t
 uniform sampler2D uLogoSdf;     // signed distance to the 3D C's outline (the logo's, or the Prismatic C model's)
 uniform vec4 uCB;               // that outline texture's size in texels (w, h), the Prismatic C's optical glass amount
 uniform sampler2D uStudio;      // the Prismatic C's studio lighting (softbox strips, rim lights), from its .blend file
+uniform sampler2D uCaus;        // prismatic color streaks (the first Prismatic C model's baked spectral caustics)
+uniform float uCausOn;          // 1 when that texture is loaded
+// turns a color's hue around the gray axis by angle a
+vec3 hueTurn(vec3 c, float a) {
+  const vec3 k = vec3(0.57735);
+  float ca = cos(a);
+  return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+}
 // the studio lighting in a direction, tinted a little by the scene so the C belongs to it
 vec3 studioEnv(vec3 d) {
   vec2 uv = vec2(atan(d.x, -d.z) * 0.15915 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31831);
@@ -991,6 +999,19 @@ vec3 render(vec3 ro, vec3 rd) {
         fire = clamp(smoothstep(0.01, 0.12, length(oR - oB)) + tir, 0.0, 1.0) * uCB.z;
         add += spl * fire * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
         if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
+        if (uCausOn > 0.5) {
+          // Prismatic colors that move with the C: the color streaks slide across the glass
+          // with the angle the light travels inside it (so they shift as the C sways and the
+          // camera moves), and their hues turn with the C's own angle. Only the colored part
+          // of the streaks is used; the white highlights come from the glass itself.
+          vec3 Xc = vec3(ca, 0.0, -sa);
+          vec2 slide = vec2(dot(tG, Xc), tG.y) * vec2(0.22, 0.14);
+          vec2 cu = orbCUV(p) + slide;
+          vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
+          cs = max(cs - 0.75 * min(cs.r, min(cs.g, cs.b)), 0.0) * 1.7;
+          cs = max(hueTurn(cs, uOrbC.w * 7.0 + dot(rd, Xc) * 4.0 + uTime * 0.15), 0.0);
+          add += cs * cs * 2.2 * uCB.z * (0.75 + 0.8 * uAudio.w + 0.6 * uHit.x);
+        }
       }
       if (uHydAmt > 0.01) {
         vec2 cuv = orbCHydUV(p, n);
@@ -1538,7 +1559,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '46';                                    // shown in Info, to check which version is running
+  var BUILD = '47';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1612,7 +1633,7 @@ function mirrorseaBoot() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uCB', 'uStudio', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uCB', 'uStudio', 'uCaus', 'uCausOn', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -1701,6 +1722,26 @@ function mirrorseaBoot() {
     };
     img.src = 'prismatic-c-studio.jpg';
   })();
+  // its prismatic color streaks, on a texture unit of their own where the device has one
+  // to spare (nearly all do; without it the C keeps its glass look, without the streaks)
+  var causReady = false, causUnit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > 8 ? 8 : -1;
+  if (causUnit > 0) (function () {
+    var tx = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + causUnit);
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    var img = new Image();
+    img.onload = function () {
+      gl.activeTexture(gl.TEXTURE0 + causUnit); gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+      causReady = true;
+    };
+    img.src = 'prismatic-c-caustics.jpg';
+  })();
   function logoTex(unit, w, h, data, filter) {
     var tx = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -1788,7 +1829,7 @@ function mirrorseaBoot() {
     for (x = 0; x < W; x++) { for (y = 0; y < H; y++) f[y] = g[y * W + x]; edt1(f, H, d, v, z); for (y = 0; y < H; y++) g[y * W + x] = d[y]; }
     for (y = 0; y < H; y++) { for (x = 0; x < W; x++) f[x] = g[y * W + x]; edt1(f, W, d, v, z); for (x = 0; x < W; x++) g[y * W + x] = d[x]; }
   }
-  gl.uniform1i(U.uLogo, 2); gl.uniform1i(U.uLogoGlow, 3); gl.uniform1i(U.uLogoSdf, 4); gl.uniform1i(U.uStudio, studioUnit);
+  gl.uniform1i(U.uLogo, 2); gl.uniform1i(U.uLogoGlow, 3); gl.uniform1i(U.uLogoSdf, 4); gl.uniform1i(U.uStudio, studioUnit); if (causUnit > 0) gl.uniform1i(U.uCaus, causUnit);
   gl.uniform1i(U.uHyd, 7);
   var hydTex = gl.createTexture();                    // Hydra's frame, for painting on objects
   gl.activeTexture(gl.TEXTURE7);
@@ -2680,6 +2721,7 @@ function mirrorseaBoot() {
     // cushioned back (uOrbC2.w), about 8.5% as thick as it is tall
     gl.uniform4f(U.uOrbC2, cR + (0.09 - cR) * prisAmt, cT + (0.265 - cT) * prisAmt, paneAmt, prisAmt);
     gl.uniform4f(U.uCB, CW, CH, studioReady ? prisAmt : 0, 0);
+    gl.uniform1f(U.uCausOn, causReady ? 1 : 0);
     var sink = 1 - orbAmt;
     gl.uniform4f(U.uOrbC, orbAmt < 0.002 ? 0 : 1,
       4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6),
