@@ -1,7 +1,7 @@
 // Offline support for the installed app. Files are checked with the server on every load
 // (so updates show up right away) and served from this cache when offline.
-const CACHE = 'mirrorsea-v44';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-180.png', './logo.png', './head.jpg', './prismatic-c.png', './prismatic-c-caustics.jpg', './vendor/hydra/hydra-synth.js'];
+const CACHE = 'mirrorsea-v45';
+const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-180.png', './logo.png', './prismatic-c.png', './prismatic-c-caustics.jpg', './vendor/hydra/hydra-synth.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
