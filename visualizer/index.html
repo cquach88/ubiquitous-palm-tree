@@ -469,11 +469,11 @@ uniform vec4 uCB;               // that outline texture's size in texels (w, h),
 uniform sampler2D uStudio;      // the Prismatic C's studio lighting (softbox strips, rim lights), from its .blend file
 uniform sampler2D uCaus;        // prismatic color streaks (the first Prismatic C model's baked spectral caustics)
 uniform float uCausOn;          // 1 when that texture is loaded
-// A true rainbow, red through orange, yellow, green and blue to violet and back again, never
-// wrapping through magenta (as a color wheel does), for the Prismatic C's colors.
-vec3 rainbow(float x) {
-  float h = abs(fract(x * 0.5) * 2.0 - 1.0) * 0.76;
-  return clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+// The color of one slice of the spectrum, t = 0 red to 1 violet, for the Prismatic C's
+// dispersion. Five slices weighted this way add up to white, so where they do not separate
+// the glass stays clear, and where they do the fringes come out in spectral order.
+vec3 specCol(float t) {
+  return clamp(vec3(1.5 - abs(t - 0.05) * 3.2, 1.3 - abs(t - 0.45) * 3.6, 1.4 - abs(t - 0.88) * 3.0), 0.0, 1.0);
 }
 // the studio lighting in a direction, tinted a little by the scene so the C belongs to it
 vec3 studioEnv(vec3 d) {
@@ -787,10 +787,11 @@ vec2 orbHydUV(vec3 n, float id) {
 vec2 orbCHydUV(vec3 p, vec3 n) {
   vec2 uv = orbCUV(p);
   if (uHydFacet < 0.5) return uv;
-  float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
-  float nz = dot(n, vec3(sa, 0.0, ca));             // which way this point faces, in the C's own frame
-  float side = nz > 0.5 ? 0.0 : nz < -0.5 ? 1.0 : 2.0;
-  return hydFacet(floor(uv * vec2(4.0, 5.0)) + vec2(side * 11.0, 0.0), 99.0);
+  // the C flashes by its parts, each as one piece: the crescent, the top, the middle stroke,
+  // the thin stroke inside the curve and the crossbones (a part number kept with its outline)
+  vec2 c = uv * (uCB.xy - 80.0) + 40.0;
+  float part = floor(texture2D(uLogoSdf, (floor(c * 3.0) + 0.5) / (uCB.xy * 3.0)).a * 255.0 + 0.5);
+  return hydFacet(vec2(part, 3.0), 99.0);
 }
 // Hydra's frame painted onto a surface: partly replacing its color, partly glowing
 vec3 hydraPaint(vec3 col, vec2 uv) {
@@ -1088,8 +1089,7 @@ vec3 render(vec3 ro, vec3 rd) {
         F = mix(F, 0.16 + 0.84 * pow(1.0 - ndv, 5.0), uCB.z);   // (0.1, plus light reflected inside the glass)
       }
       vec3 add = refl * (F + 0.3 * rim) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w)
-               + mix(prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04),
-                     rainbow(dot(n, vec3(0.4, 0.9, 0.1)) * 2.0 + uOrbC.w * 3.0 + uTime * 0.08), uCB.z) * rim * (0.25 + 0.6 * uCB.z);
+               + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * 0.25 * (1.0 - uCB.z);
       float fire = 0.0;
       bool through = false;
       vec3 pOut = p, dOut = rd;
@@ -1112,30 +1112,28 @@ vec3 render(vec3 ro, vec3 rd) {
         oR = dot(oR, oR) < 0.01 ? reflect(tR, -nb) : oR;
         oG = dot(oG, oG) < 0.01 ? reflect(tG, -nb) : oG;
         oB = dot(oB, oB) < 0.01 ? reflect(tB, -nb) : oB;
-        // the light fans out into a rainbow (not a red/green/blue split, which reads as
-        // magenta and cyan), its bands set by how far the colors spread and the C's turn
-        vec3 Xc = vec3(ca, 0.0, -sa);
+        // Chromatic aberration: five slices of the spectrum, each bent by its own index
+        // (spread wider than the real glass so it reads, through the analog TV look too),
+        // each picking up the studio light in its own direction. Where they agree the
+        // glass stays clear; where they separate, at the edges and in the cushioned back,
+        // the light splits into fringes in spectral order, which move as the C turns.
         float spread = length(oR - oB);
-        vec3 fc = rainbow(spread * 9.0 + dot(oG, Xc) * 2.5 + uOrbC.w * 3.0 + uTime * 0.06);
-        float sl = dot(studioEnv(oG), vec3(0.4)) + 0.25;
-        fire = clamp(smoothstep(0.01, 0.12, spread) + tir, 0.0, 1.0) * uCB.z;
-        add += fc * sl * fire * 1.3 * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
-        if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
-        {
-          // Prismatic colors that move with the C: broad rainbow bands sweep diagonally
-          // across the glass as the C turns and as the camera's view through it changes,
-          // brightest along the baked caustic streaks. The bands are wide and strongly
-          // colored so the motion still reads through the analog TV look's soft color.
-          vec2 slide = vec2(dot(tG, Xc), tG.y) * vec2(0.4, 0.25);
-          vec2 cu = orbCUV(p) + slide;
-          float st = 0.45;
-          if (uCausOn > 0.5) {
-            vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
-            st = max(cs.r, max(cs.g, cs.b));
-          }
-          float band = dot(cu - 0.5, vec2(0.85, 0.55)) * 2.6 + uOrbC.w * 4.0 + dot(rd, Xc) * 3.0 + uTime * 0.12;
-          add += rainbow(band) * (0.45 + 1.5 * st * st) * 0.95 * uCB.z * (0.7 + 0.8 * uAudio.w + 0.6 * uHit.x);
+        vec3 ab = vec3(0.0), wsum = vec3(0.0);
+        for (int sk = 0; sk < 5; sk++) {
+          float st = float(sk) * 0.25, ior = 1.68 + 0.55 * st;
+          vec3 ti = refract(rd, n, 1.0 / ior);
+          vec3 ok = refract(ti, -nb, ior);
+          if (dot(ok, ok) < 0.01) ok = reflect(ti, -nb);
+          ok = normalize(oG + (ok - oG) * 10.0);          // each slice's own bend, exaggerated so the split shows
+          vec3 w = specCol(st);
+          ab += w * dot(studioEnv(ok), vec3(0.333)); wsum += w;
         }
+        ab /= wsum;
+        float lum = dot(ab, vec3(0.333));
+        vec3 fringe = max(ab - lum * 0.7, 0.0) * 4.5 + lum * 0.35;   // the split colors, pushed apart from gray
+        fire = clamp(0.2 + smoothstep(0.004, 0.05, spread) + tir, 0.0, 1.0) * uCB.z;
+        add += fringe * fire * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
+        if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
       }
       if (uHydAmt > 0.01) {
         vec2 cuv = orbCHydUV(p, n);
@@ -1812,7 +1810,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '51';                                    // shown in Info, to check which version is running
+  var BUILD = '52';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1948,7 +1946,8 @@ function mirrorseaBoot() {
   }
   function buildC(which) {
     var mk = cMasks[which]; if (!mk) return false;
-    buildSdf(mk.px, mk.w, mk.h); CW = mk.w; CH = mk.h; cBuilt = which; return true;
+    if (!mk.lab) mk.lab = labelParts(mk.px, mk.w, mk.h);
+    buildSdf(mk.px, mk.w, mk.h, mk.lab); CW = mk.w; CH = mk.h; cBuilt = which; return true;
   }
   (function () {
     var img = new Image();
@@ -1996,7 +1995,8 @@ function mirrorseaBoot() {
     };
     img.src = 'prismatic-c-caustics.jpg';
   })();
-  function logoTex(unit, w, h, data, filter) {
+  function logoTex(unit, w, h, data, filter, fmt) {
+    fmt = fmt || gl.LUMINANCE;
     var tx = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, tx);
@@ -2004,7 +2004,7 @@ function mirrorseaBoot() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, w, h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, data);
+    gl.texImage2D(gl.TEXTURE_2D, 0, fmt, w, h, 0, fmt, gl.UNSIGNED_BYTE, data);
   }
   logoTex(2, 1, 1, new Uint8Array(1), gl.NEAREST);
   logoTex(3, 1, 1, new Uint8Array(1), gl.LINEAR);
@@ -2045,7 +2045,40 @@ function mirrorseaBoot() {
   })();
   // Signed distance to the emblem's outline (positive inside), at 3x the mask's resolution,
   // with corners softened slightly like the glass render. Stored as (d + 10) / 40 in texels.
-  function buildSdf(px, PW, PH) {
+  // The C's parts, for the Hydra strobe: grown out through the outline from points placed
+  // along each stroke (in the artwork's pixels; both C images share the layout), so each
+  // stroke becomes one region however its strokes join, then spread outward so the rounded
+  // edges just outside the artwork belong to the nearest part.
+  var C_PARTS = [
+    [1, [[70, 20], [60, 40], [40, 60], [25, 80], [20, 100], [20, 120], [20, 140], [30, 170], [45, 185], [60, 200], [80, 210], [110, 215], [150, 218], [175, 205], [195, 190]]],   // crescent
+    [2, [[120, 4], [135, 4], [150, 4], [130, 15], [170, 20], [180, 28]]],                                   // top
+    [3, [[133, 40], [133, 60], [133, 80], [133, 100], [133, 120], [133, 140], [133, 160], [133, 180], [133, 195]]],   // middle stroke
+    [4, [[100, 35], [86, 60], [86, 80], [86, 100], [86, 120], [80, 140], [74, 160]]],                        // inner stroke
+    [5, [[118, 265], [60, 300], [180, 300], [20, 318], [215, 318], [118, 250]]]                             // crossbones
+  ];
+  function labelParts(px, W, H) {
+    var lab = new Uint8Array(W * H), q = [], i, k;
+    C_PARTS.forEach(function (pt) {
+      pt[1].forEach(function (s) {
+        var x = s[0] + LPAD, y = H - 1 - LPAD - s[1];
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        i = y * W + x;
+        if (px[i] && !lab[i]) { lab[i] = pt[0]; q.push(i); }
+      });
+    });
+    function grow(inside) {
+      for (k = 0; k < q.length; k++) {
+        var c = q[k], cx = c % W, nb = [cx > 0 ? c - 1 : -1, cx < W - 1 ? c + 1 : -1, c >= W ? c - W : -1, c < W * (H - 1) ? c + W : -1];
+        for (var j = 0; j < 4; j++) { var o = nb[j]; if (o >= 0 && !lab[o] && (!inside || px[o])) { lab[o] = lab[c]; q.push(o); } }
+      }
+    }
+    grow(true);                                         // through the artwork, stroke by stroke
+    for (i = 0; i < W * H; i++) if (px[i] && !lab[i]) lab[i] = 1;   // any piece no stroke reached
+    q = []; for (i = 0; i < W * H; i++) if (lab[i]) q.push(i);
+    grow(false);                                        // and out into the space around it
+    return lab;
+  }
+  function buildSdf(px, PW, PH, lab) {
     var K = 3, W = PW * K, H = PH * K, x, y, i, k;
     var m = new Float32Array(W * H);
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) m[y * W + x] = px[((y / K) | 0) * PW + ((x / K) | 0)] ? 1 : 0;
@@ -2060,12 +2093,13 @@ function mirrorseaBoot() {
     var INF = 1e20, fin = new Float32Array(W * H), fout = new Float32Array(W * H);
     for (i = 0; i < W * H; i++) { fin[i] = m[i] ? INF : 0; fout[i] = m[i] ? 0 : INF; }
     edt2(fin, W, H); edt2(fout, W, H);
-    var out = new Uint8Array(W * H);
+    var out = new Uint8Array(W * H * 2);
     for (i = 0; i < W * H; i++) {
       var dd = m[i] ? Math.sqrt(fin[i]) - 0.5 : -(Math.sqrt(fout[i]) - 0.5);
-      out[i] = Math.max(0, Math.min(255, Math.round((dd / K + 10) / 40 * 255)));
+      out[i * 2] = Math.max(0, Math.min(255, Math.round((dd / K + 10) / 40 * 255)));
+      out[i * 2 + 1] = lab ? lab[(((i / W) | 0) / K | 0) * PW + ((i % W) / K | 0)] : 0;
     }
-    logoTex(4, W, H, out, gl.LINEAR);
+    logoTex(4, W, H, out, gl.LINEAR, gl.LUMINANCE_ALPHA);
   }
   // exact squared Euclidean distance transform (Felzenszwalb and Huttenlocher), in place
   function edt1(f, n, d, v, z) {
