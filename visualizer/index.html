@@ -1124,15 +1124,28 @@ vec3 render(vec3 ro, vec3 rd) {
           vec3 ti = refract(rd, n, 1.0 / ior);
           vec3 ok = refract(ti, -nb, ior);
           if (dot(ok, ok) < 0.01) ok = reflect(ti, -nb);
-          ok = normalize(oG + (ok - oG) * 10.0);          // each slice's own bend, exaggerated so the split shows
+          ok = normalize(oG + (ok - oG) * 6.0);          // each slice's own bend, exaggerated so the split shows
           vec3 w = specCol(st);
           ab += w * dot(studioEnv(ok), vec3(0.333)); wsum += w;
         }
         ab /= wsum;
         float lum = dot(ab, vec3(0.333));
-        vec3 fringe = max(ab - lum * 0.7, 0.0) * 4.5 + lum * 0.35;   // the split colors, pushed apart from gray
+        vec3 fringe = max(ab - lum * 0.7, 0.0) * 3.0 + lum * 0.35;   // the split colors, pushed apart from gray
         fire = clamp(0.2 + smoothstep(0.004, 0.05, spread) + tir, 0.0, 1.0) * uCB.z;
         add += fringe * fire * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
+        if (uCausOn > 0.5) {
+          // The first Prismatic C model's own spectral streaks, in their true colors (red
+          // through violet, as baked). They slide across the glass as the C turns and as the
+          // view through it changes, so the colors travel over the surface with its motion.
+          vec3 Xc = vec3(ca, 0.0, -sa);
+          // (how far: the C's turn, the angle the light crosses it, and where it sits in view,
+          // which changes as it bobs and as the camera drifts; mirrored at the edges)
+          vec2 slide = vec2(dot(tG, Xc) * 0.5 + uOrbC.w * 0.6 + dot(rd, Xc) * 1.5, tG.y * 0.3 + rd.y * 1.5 + 0.03 * sin(uTime * 0.6));
+          vec2 cu = abs(fract((orbCUV(p) + slide) * 0.5) * 2.0 - 1.0);
+          vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
+          cs = max(cs - 0.6 * min(cs.r, min(cs.g, cs.b)), 0.0) * 1.8;   // the colored part; the glass gives the white
+          add += cs * cs * 2.4 * uCB.z * (0.75 + 0.8 * uAudio.w + 0.6 * uHit.x);
+        }
         if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
       }
       if (uHydAmt > 0.01) {
@@ -1810,7 +1823,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '52';                                    // shown in Info, to check which version is running
+  var BUILD = '53';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1879,6 +1892,7 @@ function mirrorseaBoot() {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) useFbo = false;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (causUnit === 6 && causTex) gl.bindTexture(gl.TEXTURE_2D, causTex);   // unit 6 is shared with the color streaks
   }
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
@@ -1976,10 +1990,15 @@ function mirrorseaBoot() {
     img.src = 'prismatic-c-studio.jpg';
   })();
   // its prismatic color streaks, on a texture unit of their own where the device has one
-  // to spare (nearly all do; without it the C keeps its glass look, without the streaks)
-  var causReady = false, causUnit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > 8 ? 8 : -1;
-  if (causUnit > 0) (function () {
-    var tx = gl.createTexture();
+  // to spare; where it does not (iPhones have eight), they share unit 6 with the upscaler's
+  // picture, which only the screen pass reads: bindCaus() puts them back before each draw
+  var causReady = false, causUnit = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) > 8 ? 8 : 6, causTex = null;
+  function bindCaus() {
+    if (causUnit !== 6 || !causTex) return;
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, causTex); gl.activeTexture(gl.TEXTURE0);
+  }
+  (function () {
+    var tx = causTex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + causUnit);
     gl.bindTexture(gl.TEXTURE_2D, tx);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
@@ -1992,6 +2011,7 @@ function mirrorseaBoot() {
       gl.activeTexture(gl.TEXTURE0 + causUnit); gl.bindTexture(gl.TEXTURE_2D, tx);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
       causReady = true;
+      gl.activeTexture(gl.TEXTURE0);
     };
     img.src = 'prismatic-c-caustics.jpg';
   })();
@@ -2117,7 +2137,7 @@ function mirrorseaBoot() {
     for (x = 0; x < W; x++) { for (y = 0; y < H; y++) f[y] = g[y * W + x]; edt1(f, H, d, v, z); for (y = 0; y < H; y++) g[y * W + x] = d[y]; }
     for (y = 0; y < H; y++) { for (x = 0; x < W; x++) f[x] = g[y * W + x]; edt1(f, W, d, v, z); for (x = 0; x < W; x++) g[y * W + x] = d[x]; }
   }
-  gl.uniform1i(U.uLogo, 2); gl.uniform1i(U.uLogoGlow, 3); gl.uniform1i(U.uLogoSdf, 4); gl.uniform1i(U.uStudio, studioUnit); if (causUnit > 0) gl.uniform1i(U.uCaus, causUnit);
+  gl.uniform1i(U.uLogo, 2); gl.uniform1i(U.uLogoGlow, 3); gl.uniform1i(U.uLogoSdf, 4); gl.uniform1i(U.uStudio, studioUnit); gl.uniform1i(U.uCaus, causUnit);
   gl.uniform1i(U.uHyd, 7);
   var hydTex = gl.createTexture();                    // Hydra's frame, for painting on objects
   gl.activeTexture(gl.TEXTURE7);
@@ -3087,6 +3107,7 @@ function mirrorseaBoot() {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, histRow, 256, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, waveTex);
     gl.uniform1f(U.uHistRow, histRow);
     var checkDraw = framesDrawn <= 4;                 // the first frames: did the device draw it?
+    bindCaus();
     if (checkDraw) while (gl.getError()) {}
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (checkDraw && gl.getError() === gl.INVALID_OPERATION) { stepDown('This device could not draw this version of the graphics.'); return; }
@@ -3156,7 +3177,7 @@ function mirrorseaBoot() {
   }
   var WARM = [
     [12, 'Preparing the landscape. On phones this is the slow step.', function () {
-      gl.useProgram(prog); gl.uniform2f(U.uRes, 4, 4);
+      gl.useProgram(prog); gl.uniform2f(U.uRes, 4, 4); bindCaus();
       if (tinyDraw(useFbo ? fbo : null) === gl.INVALID_OPERATION) { stepDown('This device could not draw this version of the graphics.'); return false; }
     }],
     [75, 'Preparing the scope', function () {
