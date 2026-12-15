@@ -354,7 +354,6 @@ body.visitor #vDock > * { pointer-events: auto; }
       <button id="hydraBtn" type="button">Hydra</button>
       <button id="shapeBtn" type="button" title="Round orbs, or the prismatic glass shapes (O)">Objects: Glass shapes</button>
       <button id="ridgeBtn" type="button" title="Waveform ridges on the water (R)">Ridges: On</button>
-      <button id="hatBtn" type="button" title="A glass prism flies past on every hi-hat (G)">Hi-hat glass: On</button>
       <button id="presetBtn" type="button" title="Save and recall your favorite looks (P)">Presets</button>
       <button id="infoBtn" type="button">Info</button>
       <button id="hideBtn" type="button" title="Hide all controls for the show (H). Press H or Esc, or use Show controls in the corner, to bring them back.">Hide UI</button>
@@ -394,7 +393,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
       <button id="presetClose" type="button" aria-label="Close presets">Close</button>
     </div>
     <ul id="presetList"></ul>
-    <div class="hp-foot">A preset keeps the scene, logo, scope and look, analog TV, objects, ridges, hi-hat glass, pulse, sensitivity, auto scene changes, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
+    <div class="hp-foot">A preset keeps the scene, logo, scope and look, analog TV, objects, ridges, pulse, sensitivity, auto scene changes, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
 <span class="row"><button id="presetExport" type="button">Export</button><button id="presetImport" type="button">Import</button></span><input id="presetFile" type="file" accept="application/json,.json" hidden></div>
   </div>
   <button id="showUi" type="button">Show controls</button>
@@ -452,6 +451,8 @@ uniform vec4 uRingPos, uRingAmp; // the last four kick rings: distance ahead of 
 uniform vec4 uBand;             // levels of four frequency ranges: sub/bass, low mids, high mids, treble
 uniform vec4 uOrbLv;            // the same four levels, eased slowly, for the orbs' gentle swell
 uniform vec4 uShape;            // glass shapes: amount (0 = round orbs, 1 = the ten prismatic shapes)
+uniform vec4 uKick;             // kick punch (jumps on each kick, bigger the louder the bass, then settles),
+                                // kick turn (the shapes turn a notch per kick), loudness weighted to the bass, (unused)
 uniform vec4 uRidge;            // water ridges: amount, row spacing, live distance, half width
 uniform float uHalfAz;          // half of the horizontal field of view, in radians
 uniform sampler2D uSpec, uWave; // spectrum (row 0 live, rows 1 to 64 the water ridges' waveform history); waveform: 256 samples x 64 rows
@@ -468,11 +469,11 @@ uniform vec4 uCB;               // that outline texture's size in texels (w, h),
 uniform sampler2D uStudio;      // the Prismatic C's studio lighting (softbox strips, rim lights), from its .blend file
 uniform sampler2D uCaus;        // prismatic color streaks (the first Prismatic C model's baked spectral caustics)
 uniform float uCausOn;          // 1 when that texture is loaded
-// turns a color's hue around the gray axis by angle a
-vec3 hueTurn(vec3 c, float a) {
-  const vec3 k = vec3(0.57735);
-  float ca = cos(a);
-  return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+// A true rainbow, red through orange, yellow, green and blue to violet and back again, never
+// wrapping through magenta (as a color wheel does), for the Prismatic C's colors.
+vec3 rainbow(float x) {
+  float h = abs(fract(x * 0.5) * 2.0 - 1.0) * 0.76;
+  return clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 }
 // the studio lighting in a direction, tinted a little by the scene so the C belongs to it
 vec3 studioEnv(vec3 d) {
@@ -656,11 +657,13 @@ vec4 sphereAt(float id) {
   float h1 = hash1(id * 1.37 + 3.1), h2 = hash1(id * 7.13 + 1.7);
   float k = mod(id, 3.0);
   // each orb follows one frequency range (by its place in the row) with a slow, eased
-  // swell; positions only drift gently, so the orbs never jolt or shake with the beat
+  // swell; positions drift gently...
   float bi = mod(id, 4.0);
   float bl = bi < 0.5 ? uOrbLv.x : bi < 1.5 ? uOrbLv.z : bi < 2.5 ? uOrbLv.y : uOrbLv.w;
-  float r = (0.8 + 0.9 * h1) * uB.y * (0.85 + 0.3 * bl);
-  float bob = 0.35 * sin(uTime * 0.7 + id * 2.1);
+  // ...and the kick drum moves them: each kick throws them up and swells them, harder the
+  // louder the bass, and they settle back smoothly (a punch, never a shake)
+  float r = (0.8 + 0.9 * h1) * uB.y * (0.75 + 0.45 * bl + 0.25 * uKick.z + 0.3 * uKick.x);
+  float bob = 0.35 * sin(uTime * 0.7 + id * 2.1) + uKick.x * (0.9 + 1.1 * h2);
   float x = 7.6 + 2.5 * h2;
   float y = r + 0.5 + 1.5 * h1 + bob;
   if (k < 0.5) x = -x;
@@ -680,7 +683,7 @@ vec4 nearSphere(vec3 p) {
 // The prismatic glass shapes (from the asset pack): each orb can become one of ten solids,
 // rebuilt here as exact distance functions with the models' own proportions (longest side
 // 2 units, centered): sphere, beveled cube, torus, square pyramid, cylinder, cone, capsule,
-// tetrahedron, octahedron and triangular prism. Each turns slowly; nothing moves on the beat.
+// tetrahedron, octahedron and triangular prism. Each turns slowly, and a notch more on each kick.
 float sdPyr(vec3 p, float h) {                     // square pyramid, base side 1 at y = 0, height h
   float m2 = h * h + 0.25;
   p.xz = abs(p.xz);
@@ -715,7 +718,8 @@ float sdShape(vec3 q, float k) {
 float shapeKind(float id) { return mod(id * 7.0, 10.0); }   // all ten in turn, never two alike in a row
 vec3 shapeSpace(vec3 p, vec4 s, float id) {          // world point -> the shape's own turning frame
   vec3 q = p - s.xyz;
-  float a = uTime * (0.18 + 0.1 * hash1(id)) + id * 1.7, b = 0.45 * sin(uTime * 0.13 + id * 2.3) + id;
+  float sg = hash1(id * 3.3) < 0.5 ? -1.0 : 1.0;   // half turn one way on the kicks, half the other
+  float a = uTime * (0.18 + 0.1 * hash1(id)) + id * 1.7 + sg * uKick.y, b = 0.45 * sin(uTime * 0.13 + id * 2.3) + id + 0.35 * uKick.x;
   float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
   q.xz = vec2(ca * q.x - sa * q.z, sa * q.x + ca * q.z);
   q.yz = vec2(cb * q.y - sb * q.z, sb * q.y + cb * q.z);
@@ -747,7 +751,7 @@ float sdOrbC(vec3 p) {
   float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
   q.xz = vec2(ca * q.x - sa * q.z, sa * q.x + ca * q.z);
   float k = OCH / (uCB.y - 80.0);                   // world units per texel (the outline has 40 texels of padding)
-  vec3 bq = abs(q) - vec3(0.5 * (uCB.x - 80.0) * k + 0.1, 0.5 * OCH + 0.1, 0.6);
+  vec3 bq = abs(q) - vec3(0.5 * (uCB.x - 80.0) * k + 0.1, 0.5 * OCH + 0.1, 0.8);
   float db = length(max(bq, 0.0)) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
   if (db > 0.3) return db;                          // far from it: a cheap box is enough
   float din = sdfAt(q.xy / k + uCB.xy * 0.5) * k;   // distance inside the outline (negative outside)
@@ -1084,7 +1088,8 @@ vec3 render(vec3 ro, vec3 rd) {
         F = mix(F, 0.16 + 0.84 * pow(1.0 - ndv, 5.0), uCB.z);   // (0.1, plus light reflected inside the glass)
       }
       vec3 add = refl * (F + 0.3 * rim) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w)
-               + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * (0.25 + 0.5 * uCB.z);
+               + mix(prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04),
+                     rainbow(dot(n, vec3(0.4, 0.9, 0.1)) * 2.0 + uOrbC.w * 3.0 + uTime * 0.08), uCB.z) * rim * (0.25 + 0.6 * uCB.z);
       float fire = 0.0;
       bool through = false;
       vec3 pOut = p, dOut = rd;
@@ -1107,22 +1112,29 @@ vec3 render(vec3 ro, vec3 rd) {
         oR = dot(oR, oR) < 0.01 ? reflect(tR, -nb) : oR;
         oG = dot(oG, oG) < 0.01 ? reflect(tG, -nb) : oG;
         oB = dot(oB, oB) < 0.01 ? reflect(tB, -nb) : oB;
-        vec3 spl = vec3(studioEnv(oR).r, studioEnv(oG).g, studioEnv(oB).b);
-        fire = clamp(smoothstep(0.01, 0.12, length(oR - oB)) + tir, 0.0, 1.0) * uCB.z;
-        add += spl * fire * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
+        // the light fans out into a rainbow (not a red/green/blue split, which reads as
+        // magenta and cyan), its bands set by how far the colors spread and the C's turn
+        vec3 Xc = vec3(ca, 0.0, -sa);
+        float spread = length(oR - oB);
+        vec3 fc = rainbow(spread * 9.0 + dot(oG, Xc) * 2.5 + uOrbC.w * 3.0 + uTime * 0.06);
+        float sl = dot(studioEnv(oG), vec3(0.4)) + 0.25;
+        fire = clamp(smoothstep(0.01, 0.12, spread) + tir, 0.0, 1.0) * uCB.z;
+        add += fc * sl * fire * 1.3 * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
         if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
-        if (uCausOn > 0.5) {
-          // Prismatic colors that move with the C: the color streaks slide across the glass
-          // with the angle the light travels inside it (so they shift as the C sways and the
-          // camera moves), and their hues turn with the C's own angle. Only the colored part
-          // of the streaks is used; the white highlights come from the glass itself.
-          vec3 Xc = vec3(ca, 0.0, -sa);
-          vec2 slide = vec2(dot(tG, Xc), tG.y) * vec2(0.22, 0.14);
+        {
+          // Prismatic colors that move with the C: broad rainbow bands sweep diagonally
+          // across the glass as the C turns and as the camera's view through it changes,
+          // brightest along the baked caustic streaks. The bands are wide and strongly
+          // colored so the motion still reads through the analog TV look's soft color.
+          vec2 slide = vec2(dot(tG, Xc), tG.y) * vec2(0.4, 0.25);
           vec2 cu = orbCUV(p) + slide;
-          vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
-          cs = max(cs - 0.75 * min(cs.r, min(cs.g, cs.b)), 0.0) * 1.7;
-          cs = max(hueTurn(cs, uOrbC.w * 7.0 + dot(rd, Xc) * 4.0 + uTime * 0.15), 0.0);
-          add += cs * cs * 2.2 * uCB.z * (0.75 + 0.8 * uAudio.w + 0.6 * uHit.x);
+          float st = 0.45;
+          if (uCausOn > 0.5) {
+            vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
+            st = max(cs.r, max(cs.g, cs.b));
+          }
+          float band = dot(cu - 0.5, vec2(0.85, 0.55)) * 2.6 + uOrbC.w * 4.0 + dot(rd, Xc) * 3.0 + uTime * 0.12;
+          add += rainbow(band) * (0.45 + 1.5 * st * st) * 0.95 * uCB.z * (0.7 + 0.8 * uAudio.w + 0.6 * uHit.x);
         }
       }
       if (uHydAmt > 0.01) {
@@ -1148,60 +1160,6 @@ vec3 render(vec3 ro, vec3 rd) {
 
 uniform vec4 uScope;   // display (0 off, 1 over the scene, 2 on its own): the scope itself is its own shader, scopeFrag
 
-// Hi-hat glass: on each hi-hat a glass triangular prism (the asset pack's prism) flies past
-// the camera. They are traced exactly as flat-faced solids (five planes each), not marched,
-// so four of them cost little even on phones. uFly[2k]: center relative to the camera, size;
-// uFly[2k+1]: two turning angles, visibility.
-uniform vec4 uFly[8];
-vec3 envDir(vec3 d) { return d.y > 0.0 ? skyBase(d) : mix(uWater, hazeCol(d), 0.5); }
-vec3 flyGlass(vec3 ro, vec3 rd, vec3 col) {
-#ifdef LITE
-  return col;
-#endif
-  for (int k = 0; k < 4; k++) {
-    vec4 A = uFly[2 * k], B = uFly[2 * k + 1];
-    if (B.z < 0.01) continue;
-    // into the prism's own frame: turn by B.x about z, then B.y about x, then scale
-    float ca = cos(B.x), sa = sin(B.x), cb = cos(B.y), sb = sin(B.y);
-    mat3 R = mat3(ca, sa, 0.0, -sa, ca, 0.0, 0.0, 0.0, 1.0) * mat3(1.0, 0.0, 0.0, 0.0, cb, sb, 0.0, -sb, cb);
-    mat3 Ri = mat3(R[0][0], R[1][0], R[2][0], R[0][1], R[1][1], R[2][1], R[0][2], R[1][2], R[2][2]);
-    vec3 o = Ri * (-A.xyz) / A.w, d = Ri * rd;
-    o.y += 0.289;
-    float tn = -1e5, tf = 1e5; vec3 nn = vec3(0.0), nf = vec3(0.0);
-    float edge = 1e5;
-    for (int j = 0; j < 5; j++) {
-      vec3 pn = j == 0 ? vec3(0.866025, 0.5, 0.0) : j == 1 ? vec3(-0.866025, 0.5, 0.0) : j == 2 ? vec3(0.0, -1.0, 0.0) : j == 3 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-      float pd = j < 3 ? 0.577 : 0.42;
-      float den = dot(pn, d), num = pd - dot(pn, o);
-      if (abs(den) < 1e-6) { if (num < 0.0) tn = 1e5; continue; }
-      float tt = num / den;
-      if (den < 0.0) { if (tt > tn) { tn = tt; nn = pn; } }
-      else if (tt < tf) { tf = tt; nf = pn; }
-    }
-    if (tn > tf || tn < 0.0) continue;
-    // how close the entry point is to an edge: the smallest slack against the other faces
-    vec3 pe = o + d * tn;
-    for (int j = 0; j < 5; j++) {
-      vec3 pn = j == 0 ? vec3(0.866025, 0.5, 0.0) : j == 1 ? vec3(-0.866025, 0.5, 0.0) : j == 2 ? vec3(0.0, -1.0, 0.0) : j == 3 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-      float sl = (j < 3 ? 0.577 : 0.42) - dot(pn, pe);
-      if (dot(pn, nn) < 0.99) edge = min(edge, sl);
-    }
-    vec3 n = R * nn, nb = R * nf;
-    float ndv = max(dot(n, -rd), 0.0);
-    float F = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-    vec3 ti = refract(rd, n, 0.67);
-    vec3 oR = refract(ti, -nb, 1.38), oG = refract(ti, -nb, 1.49), oB = refract(ti, -nb, 1.62);
-    vec3 tir = reflect(ti, -nb);
-    oR = dot(oR, oR) < 0.01 ? tir : oR; oG = dot(oG, oG) < 0.01 ? tir : oG; oB = dot(oB, oB) < 0.01 ? tir : oB;
-    vec3 spl = vec3(envDir(oR).r, envDir(oG).g, envDir(oB).b) * (1.1 + 1.3 * smoothstep(0.05, 0.4, length(oR - oB)));
-    vec3 through = mix(col * 0.85, spl, 0.7);
-    vec3 irid = prism(dot(n, vec3(0.3, 0.8, 0.2)) * 0.8 + uTime * 0.1 + float(k) * 0.25) * smoothstep(0.4, 1.0, 1.0 - ndv);
-    float rimL = exp(-edge * edge / (0.0009 + 0.0004 * tn * A.w));
-    vec3 g = through + envDir(reflect(rd, n)) * F + irid * (0.6 + 1.2 * uAudio.w) + vec3(1.0, 0.98, 0.95) * rimL * (1.0 + uHit.y);
-    col = mix(col, g, B.z * exp(-tn * A.w * uC.x));   // far away they sit in the haze
-  }
-  return col;
-}
 
 void main() {
   vec2 uv = (2.0 * gl_FragCoord.xy - uRes) / uRes.y;
@@ -1224,7 +1182,7 @@ void main() {
     col = render(ro, rd);
 #endif
     col += uAur * 0.05 * uAudio.w * uC.w;
-    col = flyGlass(ro, rd, col);
+    col *= 1.0 + 0.2 * uKick.x;                   // the whole picture lifts a little on each kick
   }
 
   col = 1.0 - exp(-col * 1.3);
@@ -1854,7 +1812,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '49';                                    // shown in Info, to check which version is running
+  var BUILD = '51';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1929,7 +1887,7 @@ function mirrorseaBoot() {
 
   var U = {};
   ['uRes', 'uTime', 'uCamZ', 'uFocal', 'uFit', 'uCam', 'uLook', 'uAudio', 'uSpec', 'uWave', 'uSkyTop', 'uSkyHor', 'uSunCol', 'uSun',
-   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uCB', 'uStudio', 'uCaus', 'uCausOn', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uFly[0]', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
+   'uTerA', 'uTerB', 'uWater', 'uPilCol', 'uSphTint', 'uAur', 'uA', 'uB', 'uC', 'uLogo', 'uLogoGlow', 'uLogoA', 'uLogoB', 'uLogoSdf', 'uCB', 'uStudio', 'uCaus', 'uCausOn', 'uD', 'uOrbC', 'uOrbC2', 'uHyd', 'uHydAmt', 'uHydFacet', 'uHistRow', 'uScope', 'uHit', 'uBand', 'uOrbLv', 'uRidge', 'uShape', 'uKick', 'uHalfAz', 'uRingPos', 'uRingAmp'].forEach(function (n) {
     U[n] = gl.getUniformLocation(prog, n);
   });
 
@@ -2756,7 +2714,6 @@ function mirrorseaBoot() {
       kickFrame(T, fluxKick);
       onsetStep(snareD, fluxMid > fluxLo * 1.2 ? fluxMid : 0, t, dt, 0.2, 10, 3);
       onsetStep(hatD, fluxHi, t, dt, 0.1, 5, 2.5);
-      if (hatD.hit) launchFlyer(performance.now() / 1000);
       trackPush(T, flux);
       if (T >= bt.nextEval && T - bt.start > 2.5) { trackEvaluate(); bt.nextEval = T + 0.5; }
 
@@ -2840,32 +2797,10 @@ function mirrorseaBoot() {
   function ringAmp(rg, period) { return rg.age > 20 ? 0 : rg.str * Math.exp(-rg.age / period * 0.85); }
   document.addEventListener('visibilitychange', function () { skipFrame = true; });
   var camEnergy = 0.5, orbLv = [0.5, 0.5, 0.5, 0.5], shapesOn = true, shapeAmt = 1;
-  // Hi-hat glass: each hi-hat launches a glass prism far out ahead, off to one side (sides
-  // alternating), that glides in and passes beside the camera, turning slowly. Four at a time
-  // at most; a hi-hat while four are in flight launches nothing.
-  var FLY_LIFE = 1.2, flyers = [], flySide = 1, flyBuf = new Float32Array(32), hatsOn = true;
-  try { if (LS.getItem('mirrorsea.hats') === 'off') hatsOn = false; } catch (e) {}
-  function launchFlyer(now) {
-    if (!hatsOn || calm || shaderTier === 'light') return;
-    flyers = flyers.filter(function (f) { return now - f.t0 < FLY_LIFE; });
-    if (flyers.length >= 4) return;
-    flySide = -flySide;
-    flyers.push({ t0: now, side: flySide, y: -0.4 + Math.random() * 1.6, x0: 2.6 + Math.random() * 1.4,
-                  a: Math.random() * 6.283, spin: (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.8), b: Math.random() * 6.283, sz: 0.55 + Math.random() * 0.3 });
-  }
-  function flyerUniforms(now) {
-    flyBuf.fill(0);
-    flyers = flyers.filter(function (f) { return now - f.t0 < FLY_LIFE; });
-    flyers.forEach(function (f, i) {
-      var u = (now - f.t0) / FLY_LIFE;
-      var z = 42 - 46 * u, x = f.side * (f.x0 + 2.4 * u * u), y = f.y + 0.4 * u;
-      var grow = Math.min(1, u / 0.15);
-      var o = i * 8;
-      flyBuf[o] = x; flyBuf[o + 1] = y; flyBuf[o + 2] = z; flyBuf[o + 3] = f.sz;
-      flyBuf[o + 4] = f.a + f.spin * u; flyBuf[o + 5] = f.b + 0.5 * u; flyBuf[o + 6] = grow * (1 - Math.max(0, (u - 0.85) / 0.15));
-    });
-    return flyBuf;
-  }
+  // Kick punch: each kick throws the shapes and the C up (and swells them), by more the louder
+  // the bass is, then they settle back over about a third of a second. The shapes also turn a
+  // notch on every kick, so the beat reads in their movement and not only in the rings.
+  var punchT = 0, punch = 0, kickTurn = 0, kickTurnT = 0, lowLoud = 0;
   try { if (LS.getItem('mirrorsea.shapes') === 'off') { shapesOn = false; shapeAmt = 0; } } catch (e) {}
   var tPrev = 0, time = 0, camZ = 0, vel = 2.6, sdt = 1 / 60, frozen = false, meterTick = 0;
   var meterBars = $('meter').children;
@@ -3013,8 +2948,16 @@ function mirrorseaBoot() {
       ringLastKick = kt;
       var rg = rings[ringNext]; ringNext = (ringNext + 1) % 4;
       // the kick was confirmed a moment after it sounded: start the ring where it would be by now
-      rg.z = camZ + ringSpeed * late; rg.age = late; rg.str = Math.max(0.6, kickD.pulse);
+      // louder bass, brighter ring: quiet kicks leave only a faint one
+      var kStr = Math.min(1.6, Math.max(0.6, kickD.pulse) * (0.35 + 1.1 * band4[0]));
+      rg.z = camZ + ringSpeed * late; rg.age = late; rg.str = Math.max(0.2, kStr);
+      if (!calm) { punchT = Math.max(punchT, Math.min(1.3, kStr)); kickTurnT += 0.35 + 0.45 * Math.min(1, kStr); }
     }
+    punchT *= Math.exp(-dt * 7);                        // the throw dies away...
+    punch += (punchT - punch) * Math.min(1, dt * 28);   // ...and is reached quickly but never in one frame
+    kickTurn += (kickTurnT - kickTurn) * Math.min(1, dt * 9);
+    lowLoud += (Math.min(1.5, band4[0] * 0.65 + band4[1] * 0.35) * (live() ? 1 : 0) - lowLoud) * Math.min(1, dt * 4);
+    gl.uniform4f(U.uKick, punch, kickTurn % 628.3185, lowLoud, 0);
     var period = Math.min(1.5, Math.max(0.2, pulseMode === 'tempo' && live() && bt.locked ? bt.P : ringPeriod));
     ringSpeed += (RING_STEP / period - ringSpeed) * Math.min(1, dt * 3);
     for (var ri = 0; ri < 4; ri++) { rings[ri].z += ringSpeed * dt; rings[ri].age += dt; }
@@ -3025,7 +2968,6 @@ function mirrorseaBoot() {
     gl.uniform4f(U.uOrbLv, orbLv[0], orbLv[1], orbLv[2], orbLv[3]);
     shapeAmt += ((shapesOn ? 1 : 0) - shapeAmt) * Math.min(1, dt * 1.5);   // orbs morph into the shapes and back
     gl.uniform4f(U.uShape, shapeAmt < 0.005 ? 0 : shapeAmt, 0, 0, 0);
-    gl.uniform4fv(U['uFly[0]'], flyerUniforms(frozen ? -1e9 : performance.now() / 1000));
     gl.uniform3f(U.uSkyTop, P[0], P[1], P[2]);
     gl.uniform3f(U.uSkyHor, P[3], P[4], P[5]);
     gl.uniform3f(U.uSunCol, P[6], P[7], P[8]);
@@ -3074,14 +3016,14 @@ function mirrorseaBoot() {
     prisAmt += ((logoMode === 'prismatic' && cBuilt === 'model' ? 1 : 0) - prisAmt) * Math.min(1, dt * 3);
     var cR = 0.34 + (0.14 - 0.34) * paneAmt, cT = 0.30 + (0.24 - 0.30) * paneAmt;
     // the Prismatic C model: a flat front 0.27 from the middle, small rounded edges, and a
-    // cushioned back (uOrbC2.w), about 8.5% as thick as it is tall
-    gl.uniform4f(U.uOrbC2, cR + (0.09 - cR) * prisAmt, cT + (0.265 - cT) * prisAmt, paneAmt, prisAmt);
+    // cushioned back (uOrbC2.w), about 11% as thick as it is tall (a bit deeper than the model)
+    gl.uniform4f(U.uOrbC2, cR + (0.1 - cR) * prisAmt, cT + (0.35 - cT) * prisAmt, paneAmt, prisAmt);
     gl.uniform4f(U.uCB, CW, CH, studioReady ? prisAmt : 0, 0);
     gl.uniform1f(U.uCausOn, causReady ? 1 : 0);
     var sink = 1 - orbAmt;
     gl.uniform4f(U.uOrbC, orbAmt < 0.002 ? 0 : 1,
-      4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6),
-      21, 0.38 * Math.sin(time * 0.23) * (calm ? 0.4 : 1));
+      4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6) + 0.7 * punch,
+      21, 0.38 * Math.sin(time * 0.23) * (calm ? 0.4 : 1) + 0.12 * punch);
     // front: emblem 72% of screen height, narrowed on tall phones so it never clips
     var frontScale = logoInnerH / Math.min(1.44, 2 * aspect * 0.86 * logoInnerH / logoInnerW);
     var split = 2 + (calm ? 0 : 6 * beatEnv);   // texels; the artwork's own split is one art pixel (2 texels)
@@ -3740,7 +3682,6 @@ function mirrorseaBoot() {
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
     else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
     else if (e.key === 'o' || e.key === 'O') setShapes(!shapesOn);
-    else if (e.key === 'g' || e.key === 'G') setHats(!hatsOn);
     else if (e.key === 'p' || e.key === 'P') showPresets();
   });
 
@@ -3780,14 +3721,6 @@ function mirrorseaBoot() {
   }
   $('shapeBtn').addEventListener('click', function () { setShapes(!shapesOn); });
   showShapes();
-  function showHats() { $('hatBtn').textContent = 'Hi-hat glass: ' + (hatsOn ? 'On' : 'Off'); $('hatBtn').classList.toggle('on', hatsOn); }
-  function setHats(v) {
-    hatsOn = v; if (!v) flyers.length = 0;
-    try { LS.setItem('mirrorsea.hats', v ? 'on' : 'off'); } catch (e) {}
-    showHats();
-  }
-  $('hatBtn').addEventListener('click', function () { setHats(!hatsOn); });
-  showHats();
 
   /* ---------- Hide UI ----------
      Hides every control and panel. Moving the mouse or tapping shows only a small
@@ -3822,7 +3755,7 @@ function mirrorseaBoot() {
   }
   function captureLook() {
     return { v: 1, scene: sceneIx, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
-             analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn, hats: hatsOn,
+             analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
              hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere, paint: hydraFacet ? 'strobe' : 'wrap' } : null };
   }
   function applyLook(st) {
@@ -3844,7 +3777,6 @@ function mirrorseaBoot() {
     }
     if (typeof st.ridges === 'boolean') setRidges(st.ridges);
     if (typeof st.shapes === 'boolean') setShapes(st.shapes);
-    if (typeof st.hats === 'boolean') setHats(st.hats);
     if (st.hydra && typeof st.hydra.code === 'string') {
       $('hydraCode').value = st.hydra.code;
       $('hydraPreset').value = 'custom';
@@ -3928,12 +3860,12 @@ function mirrorseaBoot() {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 
-  window.__viz = { setScene: setScene, fly: function () { launchFlyer(performance.now() / 1000); }, flyCount: function () { return flyers.length; }, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
+  window.__viz = { setScene: setScene, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
     levels: function () { return { b0: band4[0], b1: band4[1], b2: band4[2], b3: band4[3], bass: bass, mid: mid, treb: treb, energy: energy, kick: beatEnv, snare: snareD.env, hat: hatD.env, spec: Array.prototype.slice.call(specTex, 0, 64) }; },
     kicks: function () { return kickLog.slice(); }, kickCount: function () { return kickD.count; },
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
     hydra: function () { return { loaded: !!hydra, on: hydraOn, msg: $('hydraMsg').textContent, cw: hydraCv.width, ch: hydraCv.height }; },
-    stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, at: audioEl ? audioEl.currentTime : 0 }; } };
+    stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, punch: Math.round(punch * 100) / 100, turn: Math.round(kickTurn * 100) / 100, low: Math.round(lowLoud * 100) / 100, at: audioEl ? audioEl.currentTime : 0 }; } };
   }
 }
 requestAnimationFrame(function () { setTimeout(mirrorseaBoot, 50); });
