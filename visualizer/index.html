@@ -469,12 +469,6 @@ uniform vec4 uCB;               // that outline texture's size in texels (w, h),
 uniform sampler2D uStudio;      // the Prismatic C's studio lighting (softbox strips, rim lights), from its .blend file
 uniform sampler2D uCaus;        // prismatic color streaks (the first Prismatic C model's baked spectral caustics)
 uniform float uCausOn;          // 1 when that texture is loaded
-// The color of one slice of the spectrum, t = 0 red to 1 violet, for the Prismatic C's
-// dispersion. Five slices weighted this way add up to white, so where they do not separate
-// the glass stays clear, and where they do the fringes come out in spectral order.
-vec3 specCol(float t) {
-  return clamp(vec3(1.5 - abs(t - 0.05) * 3.2, 1.3 - abs(t - 0.45) * 3.6, 1.4 - abs(t - 0.88) * 3.0), 0.0, 1.0);
-}
 // the studio lighting in a direction, tinted a little by the scene so the C belongs to it
 vec3 studioEnv(vec3 d) {
   vec2 uv = vec2(atan(d.x, -d.z) * 0.15915 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31831);
@@ -1088,7 +1082,7 @@ vec3 render(vec3 ro, vec3 rd) {
         refl = mix(refl, studioEnv(rr), 0.8 * uCB.z);
         F = mix(F, 0.16 + 0.84 * pow(1.0 - ndv, 5.0), uCB.z);   // (0.1, plus light reflected inside the glass)
       }
-      vec3 add = refl * (F + 0.3 * rim) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w)
+      vec3 add = refl * (F + 0.3 * rim) * mix(1.0, 0.3, uCB.z) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w) * (1.0 - 0.8 * uCB.z)
                + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * 0.25 * (1.0 - uCB.z);
       float fire = 0.0;
       bool through = false;
@@ -1112,39 +1106,34 @@ vec3 render(vec3 ro, vec3 rd) {
         oR = dot(oR, oR) < 0.01 ? reflect(tR, -nb) : oR;
         oG = dot(oG, oG) < 0.01 ? reflect(tG, -nb) : oG;
         oB = dot(oB, oB) < 0.01 ? reflect(tB, -nb) : oB;
-        // Chromatic aberration: five slices of the spectrum, each bent by its own index
-        // (spread wider than the real glass so it reads, through the analog TV look too),
-        // each picking up the studio light in its own direction. Where they agree the
-        // glass stays clear; where they separate, at the edges and in the cushioned back,
-        // the light splits into fringes in spectral order, which move as the C turns.
-        float spread = length(oR - oB);
-        vec3 ab = vec3(0.0), wsum = vec3(0.0);
-        for (int sk = 0; sk < 5; sk++) {
-          float st = float(sk) * 0.25, ior = 1.68 + 0.55 * st;
-          vec3 ti = refract(rd, n, 1.0 / ior);
-          vec3 ok = refract(ti, -nb, ior);
-          if (dot(ok, ok) < 0.01) ok = reflect(ti, -nb);
-          ok = normalize(oG + (ok - oG) * 6.0);          // each slice's own bend, exaggerated so the split shows
-          vec3 w = specCol(st);
-          ab += w * dot(studioEnv(ok), vec3(0.333)); wsum += w;
-        }
-        ab /= wsum;
-        float lum = dot(ab, vec3(0.333));
-        vec3 fringe = max(ab - lum * 0.7, 0.0) * 3.0 + lum * 0.35;   // the split colors, pushed apart from gray
-        fire = clamp(0.2 + smoothstep(0.004, 0.05, spread) + tir, 0.0, 1.0) * uCB.z;
-        add += fringe * fire * (1.0 + 0.6 * uAudio.w + 0.5 * uHit.x);
+        fire = clamp(smoothstep(0.01, 0.12, length(oR - oB)) + tir, 0.0, 1.0) * uCB.z;
+        // Its look, as in the first Prismatic C model's render: dark, deep glass; bright,
+        // crisp white highlights along every edge and step; and vivid spectral bands that
+        // run along the strokes and glow. The bands come from that model's own baked
+        // render, kept on the strokes they belong to (a small drift only), and their colors
+        // flow along the spectrum (red to violet and back, never through magenta) with the
+        // C's turn, the angle the light crosses it and where it sits in view, so they travel
+        // along each stroke as the C moves.
+        vec3 Xc = vec3(ca, 0.0, -sa);
+        float edge = smoothstep(0.3, 0.6, side) * (1.0 - 0.6 * smoothstep(0.8, 1.0, side));   // the bevels and step edges
+        add += (studioEnv(rr) * 1.3 + 0.45) * edge * uCB.z * (0.8 + 0.5 * uAudio.w);
         if (uCausOn > 0.5) {
-          // The first Prismatic C model's own spectral streaks, in their true colors (red
-          // through violet, as baked). They slide across the glass as the C turns and as the
-          // view through it changes, so the colors travel over the surface with its motion.
-          vec3 Xc = vec3(ca, 0.0, -sa);
-          // (how far: the C's turn, the angle the light crosses it, and where it sits in view,
-          // which changes as it bobs and as the camera drifts; mirrored at the edges)
-          vec2 slide = vec2(dot(tG, Xc) * 0.5 + uOrbC.w * 0.6 + dot(rd, Xc) * 1.5, tG.y * 0.3 + rd.y * 1.5 + 0.03 * sin(uTime * 0.6));
-          vec2 cu = abs(fract((orbCUV(p) + slide) * 0.5) * 2.0 - 1.0);
+          vec2 cu = orbCUV(p) + vec2(dot(tG, Xc) * 0.015, 0.025 * sin(uTime * 0.5 + uOrbC.w * 3.0));
           vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
-          cs = max(cs - 0.6 * min(cs.r, min(cs.g, cs.b)), 0.0) * 1.8;   // the colored part; the glass gives the white
-          add += cs * cs * 2.4 * uCB.z * (0.75 + 0.8 * uAudio.w + 0.6 * uHit.x);
+          float mx = max(cs.r, max(cs.g, cs.b)), mn = min(cs.r, min(cs.g, cs.b));
+          float sat = mx > 1e-3 ? (mx - mn) / mx : 0.0;
+          // its hue, as a place on the spectrum from red (0) to violet (1)
+          float hue = 0.0;
+          if (mx - mn > 1e-3) {
+            hue = mx == cs.r ? (cs.g - cs.b) / (mx - mn) : mx == cs.g ? 2.0 + (cs.b - cs.r) / (mx - mn) : 4.0 + (cs.r - cs.g) / (mx - mn);
+            hue = fract(hue / 6.0);
+          }
+          float sp = hue > 0.85 ? 0.0 : clamp(hue / 0.75, 0.0, 1.0);
+          float flow = uOrbC.w * 1.6 + dot(rd, Xc) * 2.5 + rd.y * 2.0 + uTime * 0.07;
+          sp = abs(fract((sp + flow) * 0.5) * 2.0 - 1.0);  // move along the spectrum, bouncing at its ends
+          vec3 rgb = clamp(abs(fract(sp * 0.75 + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+          vec3 col = mx * mix(vec3(1.0), rgb, sat);
+          add += col * col * 2.3 * uCB.z * (0.85 + 0.6 * uAudio.w + 0.4 * uHit.x);
         }
         if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
       }
@@ -1153,7 +1142,7 @@ vec3 render(vec3 ro, vec3 rd) {
         add += texture2D(uHyd, vec2(cuv.x, 1.0 - cuv.y)).rgb * 0.8 * uHydAmt;
       }
       float fk = exp(-t * uC.x);                           // fog between the camera and the glass
-      gMul = vec3(0.95, 0.97, 1.0) * (0.92 - 0.3 * rim) * (1.0 - 0.85 * fire) * fk;
+      gMul = vec3(0.95, 0.97, 1.0) * (0.92 - 0.3 * rim) * (1.0 - 0.85 * fire) * mix(1.0, 0.08, uCB.z) * fk;   // the Prismatic C is dark, deep glass
       gAdd = add * fk + hazeCol(rd) * (1.0 - fk);
       if (through) { ro = pOut; rd = dOut; }               // out where the light really leaves
       else {
@@ -1579,8 +1568,9 @@ function mirrorseaBoot() {
     });
     // the dock (links, pause, volume) fades away when the visitor is not moving the pointer
     var idle = 0;
-    function wake() {
-      if (!V.dockAt || !V.started) return;
+    function wake() {                                 // any time after play: moving the pointer brings the dock up
+      if (!V.started || V.done) return;
+      $('vDock').hidden = false;
       $('vDock').classList.add('show');
       clearTimeout(idle); idle = setTimeout(function () { $('vDock').classList.remove('show'); }, 4000);
     }
@@ -1823,7 +1813,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '53';                                    // shown in Info, to check which version is running
+  var BUILD = '54';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
