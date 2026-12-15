@@ -309,6 +309,9 @@ body.visitor #vDock > * { pointer-events: auto; }
 #vPause { width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
   background: rgba(0,0,0,0.25); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 #vPause svg { width: 16px; height: 16px; }
+#vScene { min-height: 0; height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.35);
+  background: rgba(0,0,0,0.25); color: #fff; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+#vScene[aria-pressed="true"] { background: rgba(255,255,255,0.9); color: #000; }
 #vDock input[type=range] { width: 110px; }
 @media (max-width: 520px) { .vCtl input[type=range] { width: 90px; } }
 @media (prefers-reduced-motion: reduce) { #vPlay .glow, body.visitor #vDot.on { animation: none; } }
@@ -344,6 +347,7 @@ body.visitor #vDock > * { pointer-events: auto; }
     <div class="row small" id="moreRow">
       <button id="moreBtn" type="button" aria-expanded="false">Settings</button>
       <button id="nextBtn" type="button">Next scene</button>
+      <button id="sceneBtn" type="button" title="Stay on this scene, or change scenes automatically">Scenes: Auto</button>
       <button id="logoBtn" type="button">Logo: Sky</button>
       <button id="scopeBtn" type="button">Scope: Off</button>
       <button id="lookBtn" type="button">Look: Trace</button>
@@ -432,6 +436,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
       </nav>
     </div>
     <div class="vCtl">
+      <button id="vScene" type="button" aria-pressed="false" title="Stay on this scene, or let the scenes keep changing">Hold this scene</button>
       <button id="vPause" type="button" aria-label="Pause"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="vPauseIcon" fill="currentColor" d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg></button>
       <input id="vVol2" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
     </div>
@@ -459,7 +464,7 @@ uniform sampler2D uSpec, uWave; // spectrum (row 0 live, rows 1 to 64 the water 
 uniform float uHistRow;         // the newest row of the waveform history
 uniform vec3 uSkyTop, uSkyHor, uSunCol, uSun, uTerA, uTerB, uWater, uPilCol, uSphTint, uAur;
 uniform vec4 uA;                // terrain height, terrace, snow, cloud
-uniform vec4 uB;                // (unused since the pillars were removed), sphere size, checker, ripple
+uniform vec4 uB;                // (unused since the pillars were removed), sphere size, (unused since the checker floor was removed), ripple
 uniform vec4 uC;                // fog density, ribbon amount, stars, flash
 uniform sampler2D uLogo, uLogoGlow; // emblem: crisp pixel mask, and a soft blurred copy for the glow
 uniform vec4 uLogoA;            // mode (0 off, 1 sky), glitch, color split (cells), brightness
@@ -475,7 +480,7 @@ vec3 studioEnv(vec3 d) {
   vec3 s = texture2D(uStudio, uv).rgb;
   return s * s * 3.0 * mix(vec3(1.0), uSkyHor * 1.4 + 0.2, 0.35);
 }
-uniform vec4 uD;                // glass spheres, (unused), prism ribbon, (unused) (per scene)
+uniform vec4 uD;                // glass spheres, (unused), prism ribbon, city (per scene: 1 = skyscrapers instead of mountains)
 uniform vec4 uOrbC;             // the 3D C: amount (0 = off), height, distance ahead of the camera, turn (radians)
 uniform vec4 uOrbC2;            // its edge radius, half-thickness, glass amount (1 = the clear glass pane variant)
 uniform sampler2D uHyd;         // Hydra's latest frame, for painting onto surfaces
@@ -508,17 +513,38 @@ float fbm4(vec2 p) {
   return s;
 }
 
+// The city (uD.w): blocks of 3 units, each one tower on a lot with streets around it. Most
+// are mid-rise and a few are tall; they rise higher further from the water, like the mountains.
+const float CITY_B = 3.0, CITY_L = 0.45;           // block size, half the street width
+float cityH(vec2 p) {
+  vec2 g = floor(p / CITY_B), f = p - g * CITY_B;
+  if (min(f.x, f.y) < CITY_L || max(f.x, f.y) > CITY_B - CITY_L) return 0.0;
+  float r = hash2(g + 3.7), r2 = hash2(g * 1.31 + 11.0);
+  return (0.18 + 0.5 * r * r + 0.9 * step(0.82, r2) * r2) * uA.x * (0.6 + 0.6 * fbm3(g * 0.11 + 5.0));
+}
 float terr(vec2 p) {
   float cx = p.x + 3.0 * sin(p.y * 0.031);
   float m = smoothstep(9.0, 26.0, abs(cx));
   if (m <= 0.0) return -1.0;
-  float n = fbm4(p * 0.055 + 17.0);
-  float h = n * n * 2.4 * uA.x;
-  float ts = uA.x * 0.17;
-  float q = h / ts;
-  float th = (floor(q) + smoothstep(0.4, 1.0, fract(q))) * ts;
-  h = mix(h, th, uA.y);
-  return h * m + (m - 1.0);
+  float h = 0.0;
+  if (uD.w < 0.999) {
+    float n = fbm4(p * 0.055 + 17.0);
+    h = n * n * 2.4 * uA.x;
+    float ts = uA.x * 0.17;
+    float q = h / ts;
+    float th = (floor(q) + smoothstep(0.4, 1.0, fract(q))) * ts;
+    h = mix(h, th, uA.y);
+  }
+  h = h * m + (m - 1.0);
+  if (uD.w > 0.001) {
+    // between scenes the mountains sink as the towers rise (or the other way round); each
+    // tower is as tall all over (its height is set at the middle of its block)
+    vec2 c = (floor(p / CITY_B) + 0.5) * CITY_B;
+    float mc = smoothstep(10.5, 26.0, abs(c.x + 3.0 * sin(c.y * 0.031)));
+    float hc = cityH(p);
+    h = mix(h, hc > 0.0 ? hc * (0.25 + 0.75 * mc) * smoothstep(10.5, 15.0, abs(c.x + 3.0 * sin(c.y * 0.031))) + (m - 1.0) * step(hc, 0.0) : m - 1.0, uD.w);
+  }
+  return h;
 }
 
 // Iridescent palette from the glass artwork: violet, blue, cyan, ice white, gold, amber.
@@ -654,9 +680,9 @@ vec4 sphereAt(float id) {
   // swell; positions drift gently...
   float bi = mod(id, 4.0);
   float bl = bi < 0.5 ? uOrbLv.x : bi < 1.5 ? uOrbLv.z : bi < 2.5 ? uOrbLv.y : uOrbLv.w;
-  // ...and the kick drum moves them: each kick throws them up and swells them, harder the
-  // louder the bass, and they settle back smoothly (a punch, never a shake)
-  float r = (0.8 + 0.9 * h1) * uB.y * (0.75 + 0.45 * bl + 0.25 * uKick.z + 0.3 * uKick.x);
+  // ...and the kick drum (only the kick, never the bass line) moves them: each kick throws
+  // them up and swells them, and they settle back smoothly (a punch, never a shake)
+  float r = (0.8 + 0.9 * h1) * uB.y * (0.8 + 0.2 * bl + 0.35 * uKick.x);
   float bob = 0.35 * sin(uTime * 0.7 + id * 2.1) + uKick.x * (0.9 + 1.1 * h2);
   float x = 7.6 + 2.5 * h2;
   float y = r + 0.5 + 1.5 * h1 + bob;
@@ -810,6 +836,9 @@ vec3 orbNormal(vec3 p, vec4 s) {
 
 float map(vec3 p, out float m) {
   float d = (p.y - terr(p.xz)) * mix(0.55, 0.32, uA.y);
+  // among the towers, short steps, so a ray cannot jump over a whole tower (march() then
+  // finds the exact wall it crossed)
+  if (uD.w > 0.001 && p.y < 2.8 * uA.x && abs(p.x + 3.0 * sin(p.z * 0.031)) > 8.5) d = min(d, 1.8);
   m = 1.0;
   float ds = sdSpheres(p);
   if (ds < d) { d = ds; m = 2.0; }
@@ -822,10 +851,20 @@ float march(vec3 ro, vec3 rd, float tmax, int n, out float m) {
   float t = 0.05;
   float mm = 0.0;
   m = 0.0;
+  float tp = t;
   for (int i = 0; i < 84; i++) {
     if (i >= n) break;
     float d = map(ro + rd * t, mm);
-    if (d < 0.0015 * t + 0.003) { m = mm; return t; }
+    if (d < 0.0015 * t + 0.003) {
+      if (d < -0.01) {
+        // it stepped inside (a tower's straight wall): find where it went in
+        float a = tp, b = t;
+        for (int j = 0; j < 6; j++) { float c = 0.5 * (a + b); if (map(ro + rd * c, mm) > 0.0) a = c; else b = c; }
+        t = b; map(ro + rd * t, mm);
+      }
+      m = mm; return t;
+    }
+    tp = t;
     t += d;
     if (t > tmax) return t;
   }
@@ -856,6 +895,41 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
     float dif = max(dot(n, uSun), 0.0);
     float fill = max(dot(n, normalize(vec3(-uSun.x, 0.5, -uSun.z))), 0.0);
     vec3 lit = base * (uSunCol * dif * 1.9 + amb * (0.6 + 0.4 * n.y) + uSkyHor * fill * 0.45);
+    if (uD.w > 0.5) {
+      // A tower: flat walls and roof, rows of windows, many of them lit (warm or cool white,
+      // a few switching on and off now and then); they glow at night and mirror the sky by day.
+      vec2 g = floor(p.xz / CITY_B), f = p.xz - g * CITY_B;
+      vec2 w = vec2(f.x - CITY_L, CITY_B - CITY_L - f.x), v = vec2(f.y - CITY_L, CITY_B - CITY_L - f.y);
+      float roof = min(1.0, step(terr(p.xz) - 0.04, p.y) + step(min(min(w.x, w.y), min(v.x, v.y)), -0.02));
+      vec3 nc = vec3(0.0, 1.0, 0.0);
+      float u = 0.0, side = 0.0;
+      if (roof < 0.5) {
+        float mw = min(w.x, w.y), mv = min(v.x, v.y);
+        if (mw < mv) { nc = vec3(w.x < w.y ? -1.0 : 1.0, 0.0, 0.0); u = p.z; side = nc.x; }
+        else { nc = vec3(0.0, 0.0, v.x < v.y ? -1.0 : 1.0); u = p.x; side = 2.0 + nc.z; }
+      }
+      float tow = hash2(g + 3.7);
+      vec3 fac = mix(vec3(0.10, 0.11, 0.14), uTerB * 0.8 + 0.05, 0.35) * (0.8 + 0.4 * hash2(g + 1.9));
+      float dif2 = max(dot(nc, uSun), 0.0);
+      vec3 rr2 = reflect(rd, nc);
+      vec3 sk = rr2.y > 0.0 ? skyBase(rr2) : uWater;
+      float night = 1.0 - smoothstep(0.03, 0.35, dot(uSkyHor, vec3(0.3, 0.55, 0.15)));
+      lit = fac * (uSunCol * dif2 * 1.6 + amb * (0.55 + 0.45 * nc.y));
+      if (roof < 0.5) {
+        vec2 cw = vec2(u / 0.3, p.y / 0.38), id = floor(cw), fw = fract(cw);
+        float win = step(0.2, fw.x) * step(fw.x, 0.8) * step(0.25, fw.y) * step(fw.y, 0.8) * step(0.6, id.y);
+        float h3 = hash2(vec2(floor(id.x / 4.0), id.y) + g * 17.0 + side * 31.0);   // lit a few windows at a time, floor by floor
+        float on = step(0.45 + 0.25 * (1.0 - night), h3) * step(0.08, fract(h3 * 7.0 + floor(uTime * 0.05 + h3 * 9.0) * 0.37));
+        vec3 wc = mix(vec3(1.0, 0.72, 0.42), vec3(0.75, 0.88, 1.0), step(0.7, fract(h3 * 13.0 + tow)));
+        float fine2 = 1.0 - smoothstep(12.0, 45.0, t);   // far away the windows blend into a glow
+        win = mix(0.3, win, fine2);
+        lit = mix(lit, sk * 0.55 + fac * 0.2, win * (1.0 - on) * 0.8);
+        lit += wc * win * on * (0.35 + 2.2 * night);
+      }
+      lit = mix(lit, lit * 0.6 + sk * 0.15, roof);
+      lit += uAur * kickRing(p.z) * 1.5;
+      return lit;
+    }
     lit += uAur * kickRing(p.z) * 1.5;
     return lit;
   }
@@ -1003,7 +1077,7 @@ vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float H
     vec2 q = pw.xz * 0.9 + vec2(0.0, uTime * 0.6);
     // Waves by frequency: bass and kicks raise long swells, the mids drive the ripples, and
     // treble and hi-hats add fine glitter close to the camera.
-    float wet = uB.w * (1.0 - uB.z) / (1.0 + tw * 0.06);
+    float wet = uB.w / (1.0 + tw * 0.06);
     vec3 wa = wet * vec3(0.5 + uAudio.y,
                          3.0 * (0.3 + 2.0 * uAudio.x + 2.2 * uAudio.w),
                          0.5 * (0.15 + 1.6 * uAudio.z + 1.8 * uHit.y) * (1.0 - smoothstep(18.0, 55.0, tw)));
@@ -1032,12 +1106,8 @@ vec3 renderHit(vec3 ro, vec3 rd, float t, float m, float tmax, float tw, float H
   vec3 refl = c;
 
   vec3 amb = mix(uSkyHor, uSkyTop, 0.5);
-  // checker fades out sooner so distant tiles do not crawl
-  float chk = mod(floor(pw.x * 0.5) + floor(pw.z * 0.5), 2.0);
-  chk = mix(chk, 0.5, smoothstep(14.0, 55.0, tw));
-  vec3 tile = mix(vec3(0.03), vec3(0.9), chk) * (uSunCol * max(uSun.y, 0.15) * 1.3 + amb * 0.6);
-  vec3 base = mix(uWater * (0.5 + 0.5 * amb), tile, uB.z);
-  float R = mix(mix(0.5, 0.3, uB.z), 1.0, fres);
+  vec3 base = uWater * (0.5 + 0.5 * amb);
+  float R = mix(0.5, 1.0, fres);
   vec3 col = mix(base, refl, R);
   col = waterRidges(ro, rd, tw, col);
   col += uAur * kickRing(pw.z) * 0.9;
@@ -1076,64 +1146,48 @@ vec3 render(vec3 ro, vec3 rd) {
       vec3 rr = reflect(rd, n);
       vec3 refl = rr.y > 0.0 ? skyBase(rr) : mix(uWater, skyBase(vec3(rr.x, -rr.y, rr.z)), 0.5);
       float F = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-      if (uCB.z > 0.01) {
-        // dense optical glass (N-SF66, index 1.92): it reflects about 10% head on, and it
-        // mirrors the studio's softbox strips and rim lights
-        refl = mix(refl, studioEnv(rr), 0.8 * uCB.z);
-        F = mix(F, 0.16 + 0.84 * pow(1.0 - ndv, 5.0), uCB.z);   // (0.1, plus light reflected inside the glass)
-      }
-      vec3 add = refl * (F + 0.3 * rim) * mix(1.0, 0.3, uCB.z) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w) * (1.0 - 0.8 * uCB.z)
-               + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * 0.25 * (1.0 - uCB.z);
-      float fire = 0.0;
+      vec3 add = (refl * (F + 0.3 * rim) + vec3(1.0, 0.98, 0.95) * rim * (0.35 + 0.6 * uAudio.w)
+               + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.04) * rim * 0.25) * (1.0 - uCB.z);
+      vec3 thru = vec3(0.95, 0.97, 1.0) * (0.92 - 0.3 * rim);
       bool through = false;
       vec3 pOut = p, dOut = rd;
       if (uCB.z > 0.01) {
-        // Its dispersion (Abbe number 21, spread about 2.7 times here so it reads): light
-        // bends into the glass, crosses it to the back face (found by tracing inside the
-        // shape) and bends out there, each color by a different amount. The cushioned back
-        // works like a lens, so the scene behind shifts and splits into color across the
-        // faces; at the rounded edges the colors fan out into fire or reflect inside.
-        vec3 tR = refract(rd, n, 1.0 / 1.88), tG = refract(rd, n, 1.0 / 1.92), tB = refract(rd, n, 1.0 / 2.0);
-        vec3 pi = p + tG * 0.02;
+        // The Prismatic C is made of the same glass as the floating glass shapes: the same
+        // see-through body, sky reflection, iridescent sheen toward the edges and thin bright
+        // outline, and the same split of light into a spectrum as it crosses the glass (traced
+        // to the back face and out, red, green and blue bending by different amounts). On top,
+        // the first Prismatic C model's own spectral bands, in that render's colors (never
+        // recolored), drift a little as it turns, and a glint sweeps through them along the
+        // strokes, faster on louder music.
+        vec3 env = rr.y >= 0.0 ? skyBase(rr) : mix(uWater, skyBase(vec3(rr.x, -rr.y, rr.z)), 0.55) * 0.85;
+        vec3 ti = refract(rd, n, 0.67), pi = p + ti * 0.02;
         for (int j = 0; j < 12; j++) {
           float di = -sdOrbC(pi);
           if (di < 0.002) break;
-          pi += tG * max(di, 0.01);
+          pi += ti * max(di, 0.01);
         }
         vec3 nb = orbCNormal(pi);
-        vec3 oR = refract(tR, -nb, 1.88), oG = refract(tG, -nb, 1.92), oB = refract(tB, -nb, 2.0);
+        vec3 oR = refract(ti, -nb, 1.38), oG = refract(ti, -nb, 1.49), oB = refract(ti, -nb, 1.62);
+        vec3 tirD = reflect(ti, -nb);
         float tir = dot(oG, oG) < 0.01 ? 1.0 : 0.0;
-        oR = dot(oR, oR) < 0.01 ? reflect(tR, -nb) : oR;
-        oG = dot(oG, oG) < 0.01 ? reflect(tG, -nb) : oG;
-        oB = dot(oB, oB) < 0.01 ? reflect(tB, -nb) : oB;
-        fire = clamp(smoothstep(0.01, 0.12, length(oR - oB)) + tir, 0.0, 1.0) * uCB.z;
-        // Its look, as in the first Prismatic C model's render: dark, deep glass; bright,
-        // crisp white highlights along every edge and step; and vivid spectral bands that
-        // run along the strokes and glow. The bands come from that model's own baked
-        // render, kept on the strokes they belong to (a small drift only), and their colors
-        // flow along the spectrum (red to violet and back, never through magenta) with the
-        // C's turn, the angle the light crosses it and where it sits in view, so they travel
-        // along each stroke as the C moves.
-        vec3 Xc = vec3(ca, 0.0, -sa);
-        float edge = smoothstep(0.3, 0.6, side) * (1.0 - 0.6 * smoothstep(0.8, 1.0, side));   // the bevels and step edges
-        add += (studioEnv(rr) * 1.3 + 0.45) * edge * uCB.z * (0.8 + 0.5 * uAudio.w);
+        oR = dot(oR, oR) < 0.01 ? tirD : oR; oG = dot(oG, oG) < 0.01 ? tirD : oG; oB = dot(oB, oB) < 0.01 ? tirD : oB;
+        vec3 sG = oG.y > 0.0 ? skyBase(oG) : mix(uWater, hazeCol(oG), 0.5);
+        vec3 spl = vec3((oR.y > 0.0 ? skyBase(oR) : mix(uWater, hazeCol(oR), 0.5)).r, sG.g,
+                        (oB.y > 0.0 ? skyBase(oB) : mix(uWater, hazeCol(oB), 0.5)).b);
+        float sep = length(oR - oB);
+        float Fg = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
+        vec3 irid = prism(dot(n, vec3(0.3, 0.8, 0.2)) * 0.8 + uTime * 0.05 + 0.22) * smoothstep(0.45, 1.0, 1.0 - ndv);
+        float rimLine = exp(-pow((ndv - 0.07) / 0.045, 2.0));
+        add += (env * Fg + irid * (0.7 + 1.6 * uAudio.w) * 0.3 + vec3(rimLine) * 0.52 + (spl - sG) * 0.9) * uCB.z;
+        thru = mix(thru, vec3(1.0 + 0.5 * smoothstep(0.05, 0.4, sep)), uCB.z);
         if (uCausOn > 0.5) {
-          vec2 cu = orbCUV(p) + vec2(dot(tG, Xc) * 0.015, 0.025 * sin(uTime * 0.5 + uOrbC.w * 3.0));
+          vec3 Xc = vec3(ca, 0.0, -sa);
+          vec2 c0 = orbCUV(p);
+          float flow = uOrbC.w * 2.0 + dot(rd, Xc) * 3.0 + rd.y * 2.0 + uTime * 0.35;
+          vec2 cu = c0 + vec2(dot(ti, Xc) * 0.012, 0.012 * sin(flow));
           vec3 cs = texture2D(uCaus, vec2(cu.x, 1.0 - cu.y)).rgb;
-          float mx = max(cs.r, max(cs.g, cs.b)), mn = min(cs.r, min(cs.g, cs.b));
-          float sat = mx > 1e-3 ? (mx - mn) / mx : 0.0;
-          // its hue, as a place on the spectrum from red (0) to violet (1)
-          float hue = 0.0;
-          if (mx - mn > 1e-3) {
-            hue = mx == cs.r ? (cs.g - cs.b) / (mx - mn) : mx == cs.g ? 2.0 + (cs.b - cs.r) / (mx - mn) : 4.0 + (cs.r - cs.g) / (mx - mn);
-            hue = fract(hue / 6.0);
-          }
-          float sp = hue > 0.85 ? 0.0 : clamp(hue / 0.75, 0.0, 1.0);
-          float flow = uOrbC.w * 1.6 + dot(rd, Xc) * 2.5 + rd.y * 2.0 + uTime * 0.07;
-          sp = abs(fract((sp + flow) * 0.5) * 2.0 - 1.0);  // move along the spectrum, bouncing at its ends
-          vec3 rgb = clamp(abs(fract(sp * 0.75 + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-          vec3 col = mx * mix(vec3(1.0), rgb, sat);
-          add += col * col * 2.3 * uCB.z * (0.85 + 0.6 * uAudio.w + 0.4 * uHit.x);
+          float sweep = 0.55 + 0.7 * pow(0.5 + 0.5 * sin((c0.x * 1.2 + c0.y * 2.4) * 9.0 - flow * 2.0), 2.0);
+          add += cs * cs * 2.0 * sweep * uCB.z * (0.85 + 0.6 * uAudio.w + 0.4 * uHit.x);
         }
         if (tir < 0.5) { through = true; pOut = pi + oG * 0.06; dOut = normalize(oG); }
       }
@@ -1142,7 +1196,7 @@ vec3 render(vec3 ro, vec3 rd) {
         add += texture2D(uHyd, vec2(cuv.x, 1.0 - cuv.y)).rgb * 0.8 * uHydAmt;
       }
       float fk = exp(-t * uC.x);                           // fog between the camera and the glass
-      gMul = vec3(0.95, 0.97, 1.0) * (0.92 - 0.3 * rim) * (1.0 - 0.85 * fire) * mix(1.0, 0.08, uCB.z) * fk;   // the Prismatic C is dark, deep glass
+      gMul = thru * fk;
       gAdd = add * fk + hazeCol(rd) * (1.0 - fk);
       if (through) { ro = pOut; rd = dOut; }               // out where the light really leaves
       else {
@@ -1479,7 +1533,7 @@ function mirrorseaBoot() {
      so the song can start while the shaders are still being built. */
   var V = { on: VISIT, started: false, done: false, ctx: null, el: null, src: null, fade: null, vol: null,
             clickT: 0, visT: 0, dockAt: 0, attach: null, ready: false,
-            song: { src: 'media/lost.mp3', title: 'Lost', artist: 'ch4rl33', drop: 32.24, close: 296, end: 305.4 } };
+            song: { src: 'media/lost.mp3', kicks: 'media/lost.kicks.json', title: 'Lost', artist: 'ch4rl33', drop: 32.24, close: 296, end: 305.4 } };
   if (VISIT) window.__visitor = V;                  // for testing
   if (VISIT) (function () {
     document.body.classList.add('visitor');
@@ -1597,21 +1651,26 @@ function mirrorseaBoot() {
       terA: [0.16, 0.42, 0.14], terB: [0.56, 0.42, 0.28], water: [0.02, 0.24, 0.30],
       pilCol: [0.05, 0.07, 0.10], sphTint: [0.95, 0.97, 1.0], aur: [0.25, 1.0, 0.82],
       A: [9.0, 0.0, 0.0, 0.55], B: [4.0, 1.0, 0.0, 0.25], C: [0.009, 0.8, 0.0], speed: 2.6 },
+    { name: 'Golden Hour City',
+      skyTop: [0.10, 0.20, 0.48], skyHor: [1.0, 0.58, 0.32], sunCol: [1.0, 0.70, 0.40], sunAz: -0.15, sunEl: 0.07,
+      terA: [0.22, 0.20, 0.22], terB: [0.40, 0.32, 0.30], water: [0.04, 0.14, 0.22],
+      pilCol: [0.05, 0.05, 0.08], sphTint: [1.0, 0.92, 0.80], aur: [1.0, 0.62, 0.30],
+      A: [8.0, 0.0, 0.0, 0.40], B: [5.0, 1.0, 0.0, 0.20], C: [0.010, 0.9, 0.2], speed: 2.5, D: [0, 0, 0, 1] },
     { name: 'Violet Mesa',
       skyTop: [0.14, 0.04, 0.36], skyHor: [0.96, 0.34, 0.50], sunCol: [1.0, 0.46, 0.32], sunAz: -0.20, sunEl: 0.10,
       terA: [0.62, 0.26, 0.14], terB: [0.36, 0.12, 0.20], water: [0.10, 0.03, 0.20],
       pilCol: [0.10, 0.02, 0.12], sphTint: [1.0, 0.80, 0.45], aur: [1.0, 0.32, 0.9],
       A: [8.0, 1.0, 0.0, 0.30], B: [5.0, 0.8, 0.0, 0.12], C: [0.011, 0.9, 0.25], speed: 2.2 },
-    { name: 'Checker Infinity',
-      skyTop: [0.02, 0.14, 0.50], skyHor: [0.56, 0.80, 0.96], sunCol: [1.0, 0.97, 0.90], sunAz: 0.30, sunEl: 0.42,
-      terA: [0.74, 0.75, 0.80], terB: [0.40, 0.42, 0.50], water: [0.05, 0.10, 0.16],
-      pilCol: [0.02, 0.02, 0.02], sphTint: [1.0, 1.0, 1.0], aur: [1.0, 0.88, 0.3],
-      A: [12.0, 0.0, 0.85, 0.75], B: [6.0, 1.3, 1.0, 0.0], C: [0.006, 0.6, 0.0], speed: 3.2 },
     { name: 'Mercury Dawn',
       skyTop: [0.34, 0.45, 0.62], skyHor: [1.0, 0.90, 0.70], sunCol: [1.0, 0.85, 0.60], sunAz: 0.05, sunEl: 0.08,
       terA: [0.25, 0.25, 0.22], terB: [0.50, 0.48, 0.42], water: [0.35, 0.38, 0.40],
       pilCol: [0.12, 0.12, 0.13], sphTint: [1.0, 1.0, 1.0], aur: [0.5, 0.72, 1.0],
       A: [7.0, 0.0, 0.2, 0.25], B: [2.5, 1.5, 0.0, 0.40], C: [0.017, 1.0, 0.0], speed: 1.9, D: [1, 0, 0, 0] },
+    { name: 'Neon Skyline',
+      skyTop: [0.01, 0.01, 0.05], skyHor: [0.22, 0.08, 0.32], sunCol: [0.85, 0.65, 1.0], sunAz: 0.20, sunEl: 0.06,
+      terA: [0.05, 0.05, 0.08], terB: [0.12, 0.09, 0.16], water: [0.02, 0.01, 0.06],
+      pilCol: [0.02, 0.01, 0.04], sphTint: [1.0, 1.0, 1.0], aur: [1.0, 0.28, 0.80],
+      A: [9.0, 0.0, 0.0, 0.25], B: [5.0, 1.1, 0.0, 0.15], C: [0.010, 1.2, 0.5], speed: 2.6, D: [0, 0, 1, 1] },
     { name: 'Emerald Midnight',
       skyTop: [0.0, 0.02, 0.08], skyHor: [0.02, 0.24, 0.30], sunCol: [0.70, 0.90, 1.0], sunAz: -0.28, sunEl: 0.32,
       terA: [0.02, 0.12, 0.10], terB: [0.08, 0.10, 0.16], water: [0.0, 0.05, 0.08],
@@ -1621,7 +1680,7 @@ function mirrorseaBoot() {
       skyTop: [0.0, 0.0, 0.03], skyHor: [0.07, 0.05, 0.13], sunCol: [0.7, 0.72, 0.9], sunAz: 0.25, sunEl: 0.04,
       terA: [0.03, 0.03, 0.05], terB: [0.07, 0.07, 0.10], water: [0.0, 0.0, 0.015],
       pilCol: [0.02, 0.02, 0.03], sphTint: [1.0, 1.0, 1.0], aur: [0.6, 0.5, 1.0],
-      A: [7.0, 0.0, 0.0, 0.0], B: [5.0, 1.2, 0.0, 0.06], C: [0.012, 1.0, 0.35], speed: 2.4, D: [1, 1, 1, 1] }
+      A: [7.0, 0.0, 0.0, 0.0], B: [5.0, 1.2, 0.0, 0.06], C: [0.012, 1.0, 0.35], speed: 2.4, D: [1, 1, 1, 0] }
   ];
   function lin(c) { return c.map(function (v) { return Math.pow(v, 2.2); }); }
   function flat(s) {
@@ -1813,7 +1872,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '54';                                    // shown in Info, to check which version is running
+  var BUILD = '55';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2329,8 +2388,131 @@ function mirrorseaBoot() {
     }
     return sw > 0 ? sf / sw : 0;
   }
+  /* ---------- Kick map: every kick in a song file, found ahead of time ----------
+     A song played from a file (the website's song, or one loaded in the app) is analyzed
+     as a whole first, so every kick is known exactly and the bass line never counts. While
+     that map is ready, it drives the kicks; live sound (mic, computer audio) and a file still
+     being analyzed use the live detector below. */
+  // Find every kick drum in a whole song, ahead of time (x: mono samples, sr: about 11 kHz).
+  // A kick is a sudden rise in the low end (about 35 to 120 Hz) whose pitch then drops by
+  // at least 20% within about 50 ms (the "boom" sweeps down; bass notes hold their pitch),
+  // and that is about as loud as the song's other kicks around it. Returns [time, strength].
+  function findKicks(x, sr, done) {
+    var n = 1; while (n < sr * 0.046) n *= 2;
+    var hop = n >> 3, H = n >> 1, fr = Math.max(0, Math.floor((x.length - n) / hop));
+    var win = new Float32Array(n), re = new Float32Array(n), im = new Float32Array(n);
+    for (var i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+    var rev = new Uint32Array(n), bits = Math.round(Math.log2(n));
+    for (i = 0; i < n; i++) { var r = 0; for (var b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+    var cw = new Float32Array(n >> 1), sw = new Float32Array(n >> 1);
+    for (i = 0; i < n >> 1; i++) { cw[i] = Math.cos(-2 * Math.PI * i / n); sw[i] = Math.sin(-2 * Math.PI * i / n); }
+    var df = sr / n, k0 = Math.ceil(20 / df), k1 = Math.ceil(250 / df), kl0 = Math.ceil(35 / df), kl1 = Math.ceil(120 / df);
+    var K = k1 - k0, P = new Float32Array(fr * K), low = new Float32Array(fr);
+    var f = 0;
+    function chunk() {
+      var stop = Math.min(fr, f + 2000);
+      for (; f < stop; f++) {
+        var o = f * hop;
+        for (var i = 0; i < n; i++) { var j = rev[i]; re[j] = x[o + i] * win[i]; im[j] = 0; }
+        for (var s = 2; s <= n; s <<= 1) {
+          var h = s >> 1, st = n / s;
+          for (var q = 0; q < h; q++) {
+            var wr = cw[q * st], wi = sw[q * st];
+            for (var p = q; p < n; p += s) {
+              var u = p + h, tr = re[u] * wr - im[u] * wi, ti = re[u] * wi + im[u] * wr;
+              re[u] = re[p] - tr; im[u] = im[p] - ti; re[p] += tr; im[p] += ti;
+            }
+          }
+        }
+        var lp = 0;
+        for (var k = k0; k < k1; k++) {
+          var pw = re[k] * re[k] + im[k] * im[k];
+          P[f * K + k - k0] = pw;
+          if (k >= kl0 && k < kl1) lp += pw;
+        }
+        low[f] = 10 * Math.log10(lp + 1e-9);
+      }
+      if (f < fr) { setTimeout(chunk, 0); return; }
+      done(pick());
+    }
+    function cen(g) {
+      var sw = 0, sf = 0;
+      for (var k = 0; k < K; k++) { var pw = P[g * K + k]; sw += pw; sf += pw * (k + k0) * df; }
+      return sw > 0 ? sf / sw : 0;
+    }
+    function pick() {
+      var d = new Float32Array(fr), W = Math.round(1 / (hop / sr)), sum = 0, c = [];
+      for (var i = 3; i < fr; i++) d[i] = Math.max(0, low[i] - low[i - 3]);
+      var cs = new Float64Array(fr + 1); for (i = 0; i < fr; i++) cs[i + 1] = cs[i] + d[i];
+      var late = Math.round(0.052 * sr / hop);
+      for (i = 3; i < fr - late - 3; i++) {
+        var a = Math.max(0, i - (W >> 1)), b = Math.min(fr, i + (W >> 1));
+        if (d[i] < (cs[b] - cs[a]) / (b - a) + 4) continue;
+        var mx = true; for (var j = i - 3; j <= i + 3; j++) if (d[j] > d[i]) { mx = false; break; }
+        if (!mx) continue;
+        var c0 = cen(i + 1), c1 = cen(i + late);
+        if (!(c0 > 80 && c1 <= c0 * 0.8)) continue;
+        var lv = -1e9; for (j = i; j <= i + late; j++) lv = Math.max(lv, low[j]);   // its full loudness, once the boom has arrived
+        c.push({ t: (i * hop + H) / sr, l: lv, d: d[i] });
+      }
+      // one kick per 0.12 s (a soft lead-in just before a kick is part of it): it sounds where
+      // the low end jumps the most, as loud as the loudest of them
+      var m = [];
+      for (i = 0; i < c.length; i++) {
+        var last = m[m.length - 1];
+        if (last && c[i].t - last.t < 0.12) { if (c[i].d > last.d) { last.t = c[i].t; last.d = c[i].d; } last.l = Math.max(last.l, c[i].l); }
+        else m.push({ t: c[i].t, l: c[i].l, d: c[i].d });
+      }
+      var ls = m.map(function (e) { return e.l; }).sort(function (p, q) { return p - q; });
+      var top = ls.length ? ls[Math.floor(ls.length * 0.9)] : 0, out = [];
+      for (i = 0; i < m.length; i++) {
+        var lm = -1e9;
+        for (j = 0; j < m.length; j++) if (Math.abs(m[j].t - m[i].t) < 8) lm = Math.max(lm, m[j].l);
+        if (m[i].l >= lm - 12 && m[i].l >= top - 20)
+          out.push([Math.round(m[i].t * 1000) / 1000, Math.round(Math.max(0.5, Math.min(1, 1 + (m[i].l - top) / 20)) * 100) / 100]);
+      }
+      return out;
+    }
+    if (fr) chunk(); else done([]);
+  }
+
+  var kickMap = null, kickMapSrc = '', kickIx = 0, kickPrevT = -1, kickJob = 0;
+  function mapKicks(T) {
+    var ct = audioEl.currentTime;
+    if (ct < kickPrevT - 0.05 || ct > kickPrevT + 1) {          // a seek, the loop, or the start
+      var lo = 0, hi = kickMap.length;
+      while (lo < hi) { var mi = (lo + hi) >> 1; if (kickMap[mi][0] < ct - 0.02) lo = mi + 1; else hi = mi; }
+      kickIx = lo;
+    }
+    kickPrevT = ct;
+    while (kickIx < kickMap.length && kickMap[kickIx][0] <= ct) {
+      var e = kickMap[kickIx++], late = ct - e[0];
+      if (late > 0.15) continue;
+      kickD.hit = true; kickD.hitAt = T - late; kickD.pulse = e[1]; kickD.count++;
+      kickLog.push(e[0]); if (kickLog.length > 64) kickLog.shift();
+    }
+  }
+  function analyzeKicks(buf, src) {                   // buf: the song file's bytes
+    var job = ++kickJob;
+    try {
+      var OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      var oc = new OAC(1, 1, 11025);
+      var ok = function (ab) {
+        if (job !== kickJob) return;
+        var n = ab.length, x = new Float32Array(n), ch = ab.numberOfChannels;
+        for (var c = 0; c < ch; c++) { var d = ab.getChannelData(c); for (var i = 0; i < n; i++) x[i] += d[i] / ch; }
+        findKicks(x, ab.sampleRate, function (k) {
+          if (job !== kickJob || !k.length) return;
+          kickMap = k; kickMapSrc = src; kickPrevT = -1;
+        });
+      };
+      var pr = oc.decodeAudioData(buf, ok, function () {});
+      if (pr && pr.catch) pr.catch(function () {});
+    } catch (e) {}
+  }
   function kickFrame(T, flux) {
     kickD.hit = false;
+    if (kickMap && mode === 'file' && audioEl && audioEl.src === kickMapSrc) { mapKicks(T); return; }
     var slot = (kfN % KF) * NB;
     for (var q = 0; q < NB; q++) kfDb[slot + q] = bandDb[q];
     kfT[kfN % KF] = T;
@@ -2594,6 +2776,9 @@ function mirrorseaBoot() {
     if (objUrl) URL.revokeObjectURL(objUrl);
     objUrl = URL.createObjectURL(f);
     audioEl.src = objUrl;
+    kickMap = null; kickJob++;
+    var kSrc = audioEl.src;
+    if (f.arrayBuffer) f.arrayBuffer().then(function (b) { analyzeKicks(b, kSrc); }, function () {});
     mode = 'file';
     resetLevels();
     refreshButtons();
@@ -2619,6 +2804,9 @@ function mirrorseaBoot() {
       if (!V.ctx || !ensureCtx() || audioEl === V.el) { if (audioEl === V.el) requestWake(); return; }
       V.src.connect(analyser);                        // the analysis hears the song before the volume control
       audioEl = V.el; mode = 'file'; resetLevels(); requestWake();
+      if (!kickMap && window.fetch) fetch(V.song.kicks).then(function (r) { return r.ok ? r.json() : null; }).then(function (k) {
+        if (k && k.length) { kickMap = k; kickMapSrc = V.el.src; kickPrevT = -1; }
+      }).catch(function () {});
     };
     if (V.started) V.attach();
   }
@@ -2833,6 +3021,19 @@ function mirrorseaBoot() {
 
   /* ---------- Frame loop ---------- */
   var skipFrame = false, autoChk = $('autoScenes');
+  // Scenes change on their own, or stay on one (remembered for next time)
+  function setAutoScenes(on, save) {
+    autoChk.checked = on;
+    $('sceneBtn').textContent = on ? 'Scenes: Auto' : 'Scenes: Hold';
+    $('sceneBtn').classList.toggle('on', !on);
+    $('vScene').textContent = on ? 'Hold this scene' : 'Holding this scene';
+    $('vScene').setAttribute('aria-pressed', String(!on));
+    if (save) { try { LS.setItem('mirrorsea.autoScenes', on ? 'on' : 'off'); } catch (e) {} }
+  }
+  try { setAutoScenes(LS.getItem('mirrorsea.autoScenes') !== 'off', false); } catch (e) { setAutoScenes(true, false); }
+  autoChk.addEventListener('change', function () { setAutoScenes(autoChk.checked, true); });
+  $('sceneBtn').addEventListener('click', function () { setAutoScenes(!autoChk.checked, true); });
+  $('vScene').addEventListener('click', function () { setAutoScenes(!autoChk.checked, true); });
   var RING_STEP = 34;                                 // world units a kick ring travels per beat
   var pulseMode = 'kick';
   try { if (LS.getItem('mirrorsea.pulse') === 'tempo') pulseMode = 'tempo'; } catch (e) {}
@@ -2992,8 +3193,9 @@ function mirrorseaBoot() {
       ringLastKick = kt;
       var rg = rings[ringNext]; ringNext = (ringNext + 1) % 4;
       // the kick was confirmed a moment after it sounded: start the ring where it would be by now
-      // louder bass, brighter ring: quiet kicks leave only a faint one
-      var kStr = Math.min(1.6, Math.max(0.6, kickD.pulse) * (0.35 + 1.1 * band4[0]));
+      // every kick throws the objects about the same, a little more for the song's loudest
+      // kicks (from the kick itself, never from how loud the bass line is)
+      var kStr = 0.75 + 0.5 * Math.max(0.5, Math.min(1, kickD.pulse));
       rg.z = camZ + ringSpeed * late; rg.age = late; rg.str = Math.max(0.2, kStr);
       if (!calm) { punchT = Math.max(punchT, Math.min(1.3, kStr)); kickTurnT += 0.35 + 0.45 * Math.min(1, kStr); }
     }
@@ -3043,7 +3245,7 @@ function mirrorseaBoot() {
     gl.uniform4f(U.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
     glitch *= Math.exp(-dt * 7);
     var lmode = !logoReady ? 0 : logoMode === 'pixel-sky' ? 1 : 0;
-    gl.uniform4f(U.uD, P[41], P[42], P[43], 0);
+    gl.uniform4f(U.uD, P[41], P[42], P[43], P[44]);
     hydAmt += ((hydraOn && hydraWhere !== 'screen' ? 1 : 0) - hydAmt) * Math.min(1, dt * 4);
     gl.uniform1f(U.uHydAmt, hydAmt < 0.005 ? 0 : hydAmt);
     gl.uniform1f(U.uHydFacet, hydraFacet ? 1 : 0);
@@ -3799,13 +4001,17 @@ function mirrorseaBoot() {
     catch (e) { setStatus('Could not save presets in this browser (storage is full or blocked).'); return false; }
   }
   function captureLook() {
-    return { v: 1, scene: sceneIx, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
+    return { v: 1, sceneName: SCENES[sceneIx].name, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
              analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
              hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere, paint: hydraFacet ? 'strobe' : 'wrap' } : null };
   }
   function applyLook(st) {
-    if (typeof st.scene === 'number' && SCENES[st.scene]) setScene(st.scene, false);
-    if (typeof st.autoScenes === 'boolean') autoChk.checked = st.autoScenes;
+    // (older presets saved the scene's place in the list as it was then)
+    var OLD = ['Chrome Lagoon', 'Violet Mesa', 'Chrome Lagoon', 'Mercury Dawn', 'Emerald Midnight', 'Prism Void'];
+    var sn = typeof st.sceneName === 'string' ? st.sceneName : typeof st.scene === 'number' ? OLD[st.scene] : '';
+    var si = SCENES.map(function (c) { return c.name; }).indexOf(sn);
+    if (SCENES[si]) setScene(si, false);
+    if (typeof st.autoScenes === 'boolean') setAutoScenes(st.autoScenes, true);
     if (LOGO_MODES.indexOf(st.logo) >= 0) setLogo(st.logo);
     if (SCOPE_SHOW.indexOf(st.scope) >= 0) scopeShow = st.scope;
     if (typeof st.look === 'number' && st.look >= 0 && st.look < SCOPE_LOOKS.length) scopeLook = st.look;
