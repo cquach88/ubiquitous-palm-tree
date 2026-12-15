@@ -838,7 +838,7 @@ float map(vec3 p, out float m) {
   float d = (p.y - terr(p.xz)) * mix(0.55, 0.32, uA.y);
   // among the towers, short steps, so a ray cannot jump over a whole tower (march() then
   // finds the exact wall it crossed)
-  if (uD.w > 0.001 && p.y < 2.8 * uA.x && abs(p.x + 3.0 * sin(p.z * 0.031)) > 8.5) d = min(d, 1.8);
+  if (uD.w > 0.001 && p.y < 1.9 * uA.x && abs(p.x + 3.0 * sin(p.z * 0.031)) > 8.5) d = min(d, 2.2);
   m = 1.0;
   float ds = sdSpheres(p);
   if (ds < d) { d = ds; m = 2.0; }
@@ -856,11 +856,11 @@ float march(vec3 ro, vec3 rd, float tmax, int n, out float m) {
     if (i >= n) break;
     float d = map(ro + rd * t, mm);
     if (d < 0.0015 * t + 0.003) {
-      if (d < -0.01) {
-        // it stepped inside (a tower's straight wall): find where it went in
+      if (d < -0.01 && mm < 1.5 && uD.w > 0.001) {
+        // it stepped inside a tower's straight wall: find where it went in (the land only)
         float a = tp, b = t;
-        for (int j = 0; j < 6; j++) { float c = 0.5 * (a + b); if (map(ro + rd * c, mm) > 0.0) a = c; else b = c; }
-        t = b; map(ro + rd * t, mm);
+        for (int j = 0; j < 5; j++) { float c = 0.5 * (a + b); vec3 q = ro + rd * c; if (q.y > terr(q.xz)) a = c; else b = c; }
+        t = b;
       }
       m = mm; return t;
     }
@@ -1882,7 +1882,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '56';                                    // shown in Info, to check which version is running
+  var BUILD = '57';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2407,7 +2407,7 @@ function mirrorseaBoot() {
   // A kick is a sudden rise in the low end (about 35 to 120 Hz) whose pitch then drops by
   // at least 20% within about 50 ms (the "boom" sweeps down; bass notes hold their pitch),
   // and that is about as loud as the song's other kicks around it. Returns [time, strength].
-  function findKicks(x, sr, done) {
+  function findKicks(x, sr, done, slice) {
     var n = 1; while (n < sr * 0.046) n *= 2;
     var hop = n >> 3, H = n >> 1, fr = Math.max(0, Math.floor((x.length - n) / hop));
     var win = new Float32Array(n), re = new Float32Array(n), im = new Float32Array(n);
@@ -2420,7 +2420,7 @@ function mirrorseaBoot() {
     var K = k1 - k0, P = new Float32Array(fr * K), low = new Float32Array(fr);
     var f = 0;
     function chunk() {
-      var stop = Math.min(fr, f + 2000);
+      var stop = Math.min(fr, f + (slice || 300));      // small slices on the page, so the picture never stutters
       for (; f < stop; f++) {
         var o = f * hop;
         for (var i = 0; i < n; i++) { var j = rev[i]; re[j] = x[o + i] * win[i]; im[j] = 0; }
@@ -2511,10 +2511,19 @@ function mirrorseaBoot() {
         if (job !== kickJob) return;
         var n = ab.length, x = new Float32Array(n), ch = ab.numberOfChannels;
         for (var c = 0; c < ch; c++) { var d = ab.getChannelData(c); for (var i = 0; i < n; i++) x[i] += d[i] / ch; }
-        findKicks(x, ab.sampleRate, function (k) {
-          if (job !== kickJob || !k.length) return;
+        var got = function (k) {
+          if (job !== kickJob || !k || !k.length) return;
           kickMap = k; kickMapSrc = src; kickPrevT = -1;
-        });
+        };
+        // in a background thread when the browser allows it, so drawing is never held up
+        try {
+          var wu = URL.createObjectURL(new Blob([findKicks.toString() +
+            '\nonmessage = function (e) { findKicks(e.data.x, e.data.sr, function (k) { postMessage(k); }, 1e9); };'], { type: 'text/javascript' }));
+          var wk = new Worker(wu);
+          wk.onmessage = function (e) { got(e.data); wk.terminate(); URL.revokeObjectURL(wu); };
+          wk.onerror = function () { wk.terminate(); URL.revokeObjectURL(wu); findKicks(x, ab.sampleRate, got); };
+          wk.postMessage({ x: x, sr: ab.sampleRate });   // (copied, so the page can still do it itself if the thread fails)
+        } catch (e) { findKicks(x, ab.sampleRate, got); }
       };
       var pr = oc.decodeAudioData(buf, ok, function () {});
       if (pr && pr.catch) pr.catch(function () {});
