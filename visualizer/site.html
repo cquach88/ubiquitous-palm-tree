@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ch4rl33</title>
+<meta name="description" content="ch4rl33. Press play: Lost, with visuals that move to the music.">
+<meta property="og:title" content="ch4rl33">
+<meta property="og:description" content="Press play: Lost, with visuals that move to the music.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="/icons/favicon.ico">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }
+  noscript a { color: #fff; font: 15px system-ui, sans-serif; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+</style>
+</head>
+<body>
+<!-- The landing page for ch4rl33.com. The visualizer itself lives on GitHub Pages, so changes
+     to it show up here without uploading anything again. The old homepage moves to /home/. -->
+<iframe id="viz" title="Lost by ch4rl33, with visuals" allow="autoplay; fullscreen; screen-wake-lock" allowfullscreen></iframe>
+<noscript><a href="https://ch4rl33.com/home/">Enter ch4rl33.com</a></noscript>
+<script>
+  (function () {
+    var onSite = /(^|\.)ch4rl33\.com$/i.test(location.hostname);
+    var enter = onSite ? location.origin + '/home/' : 'https://ch4rl33.com/';
+    document.getElementById('viz').src = 'https://cquach88.github.io/ubiquitous-palm-tree/visualizer/?visitor&enter=' + encodeURIComponent(enter);
+  })();
+</script>
+</body>
+</html>
