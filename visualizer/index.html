@@ -909,22 +909,32 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
         else { nc = vec3(0.0, 0.0, v.x < v.y ? -1.0 : 1.0); u = p.x; side = 2.0 + nc.z; }
       }
       float tow = hash2(g + 3.7);
-      vec3 fac = mix(vec3(0.10, 0.11, 0.14), uTerB * 0.8 + 0.05, 0.35) * (0.8 + 0.4 * hash2(g + 1.9));
+      vec3 fac = mix(vec3(0.10, 0.11, 0.14), uTerB * 0.8 + 0.05, 0.35) * (0.88 + 0.24 * hash2(g + 1.9));
       float dif2 = max(dot(nc, uSun), 0.0);
       vec3 rr2 = reflect(rd, nc);
       vec3 sk = rr2.y > 0.0 ? skyBase(rr2) : uWater;
       float night = 1.0 - smoothstep(0.03, 0.35, dot(uSkyHor, vec3(0.3, 0.55, 0.15)));
-      lit = fac * (uSunCol * dif2 * 1.6 + amb * (0.55 + 0.45 * nc.y));
+      lit = fac * (uSunCol * dif2 * 1.6 + amb * (0.55 + 0.45 * nc.y)) * (1.0 - 0.8 * night);   // walls go dark at night, so the lit windows stand out
       if (roof < 0.5) {
-        vec2 cw = vec2(u / 0.3, p.y / 0.38), id = floor(cw), fw = fract(cw);
-        float win = step(0.2, fw.x) * step(fw.x, 0.8) * step(0.25, fw.y) * step(fw.y, 0.8) * step(0.6, id.y);
-        float h3 = hash2(vec2(floor(id.x / 4.0), id.y) + g * 17.0 + side * 31.0);   // lit a few windows at a time, floor by floor
-        float on = step(0.45 + 0.25 * (1.0 - night), h3) * step(0.08, fract(h3 * 7.0 + floor(uTime * 0.05 + h3 * 9.0) * 0.37));
-        vec3 wc = mix(vec3(1.0, 0.72, 0.42), vec3(0.75, 0.88, 1.0), step(0.7, fract(h3 * 13.0 + tow)));
-        float fine2 = 1.0 - smoothstep(12.0, 45.0, t);   // far away the windows blend into a glow
-        win = mix(0.3, win, fine2);
-        lit = mix(lit, sk * 0.55 + fac * 0.2, win * (1.0 - on) * 0.8);
-        lit += wc * win * on * (0.35 + 2.2 * night);
+        // small windows with plenty of dark wall around them: a solid band between floors and
+        // a wide pier after every second window; each window lit on its own (a floor tends to
+        // be lit or dark together)
+        vec2 cw = vec2(u / 0.7, p.y / 0.95), id = floor(cw), fw = fract(cw);   // big enough to read on screen
+        float cpx = 0.95 * uRes.y * uFocal / (2.0 * t * max(abs(dot(rd, nc)), 0.25));   // one floor's height on screen, in pixels
+        float ew = clamp(1.0 / cpx, 0.01, 0.2);          // window edges one pixel soft         // soft edges far away, so they do not flicker
+        float win = smoothstep(0.32 - ew, 0.32 + ew, fw.x) * smoothstep(0.68 + ew, 0.68 - ew, fw.x)
+                  * smoothstep(0.3 - ew, 0.3 + ew, fw.y) * smoothstep(0.72 + ew, 0.72 - ew, fw.y)
+                  * step(0.5, mod(id.x, 3.0)) * step(0.5, id.y);
+        float hf = hash2(vec2(floor(id.x / 6.0), id.y) + g * 17.0 + side * 31.0), hw = hash2(id * 1.7 + g * 5.3 + side * 13.0);
+        float h3 = 0.6 * hf + 0.4 * hw;
+        float on = step(0.5 + 0.2 * (1.0 - night), h3) * step(0.08, fract(hw * 7.0 + floor(uTime * 0.05 + hw * 9.0) * 0.37));
+        vec3 wc = mix(vec3(1.0, 0.72, 0.42), vec3(0.75, 0.88, 1.0), step(0.7, fract(hf * 13.0 + tow)));
+        wc *= 0.75 + 0.5 * hw;                            // no two windows quite the same brightness
+        float fine2 = smoothstep(5.0, 10.0, cpx);         // once a floor is only a few pixels tall, the windows blend into a dim glow
+        float wOn = mix(0.05, win * on, fine2), wOff = mix(0.08, win * (1.0 - on), fine2);
+        wc = mix(vec3(0.95, 0.8, 0.62), wc, fine2);
+        lit = mix(lit, sk * mix(0.5, 0.12, night) + fac * 0.1, wOff * 0.8);   // dark glass at night
+        lit += wc * wOn * (0.35 + 2.2 * night);
       }
       lit = mix(lit, lit * 0.6 + sk * 0.15, roof);
       lit += uAur * kickRing(p.z) * 1.5;
@@ -1872,7 +1882,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '55';                                    // shown in Info, to check which version is running
+  var BUILD = '56';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
