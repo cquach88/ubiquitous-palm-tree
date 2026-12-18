@@ -309,11 +309,11 @@ body.visitor #vDock > * { pointer-events: auto; }
 #vPause { width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
   background: rgba(0,0,0,0.25); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 #vPause svg { width: 16px; height: 16px; }
-#vScene { min-height: 0; height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.35);
+#vScene, #vBend { min-height: 0; height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.35);
   background: rgba(0,0,0,0.25); color: #fff; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
-#vScene[aria-pressed="true"] { background: rgba(255,255,255,0.9); color: #000; }
+#vScene[aria-pressed="true"], #vBend[aria-pressed="true"] { background: rgba(255,255,255,0.9); color: #000; }
 #vDock input[type=range] { width: 110px; }
-@media (max-width: 520px) { .vCtl input[type=range] { width: 90px; } }
+@media (max-width: 520px) { .vCtl input[type=range] { width: 90px; } .vCtl { flex-wrap: wrap; justify-content: flex-end; } .vCtl > button { flex: none; } }
 @media (prefers-reduced-motion: reduce) { #vPlay .glow, body.visitor #vDot.on { animation: none; } }
 </style>
 </head>
@@ -438,7 +438,8 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
       </nav>
     </div>
     <div class="vCtl">
-      <button id="vScene" type="button" aria-pressed="false" title="Stay on this scene, or let the scenes keep changing">Hold this scene</button>
+      <button id="vBend" class="vPill" type="button" aria-pressed="true" title="Circuit-bent camera glitches">Glitch: On</button>
+      <button id="vScene" class="vPill" type="button" aria-pressed="false" title="Stay on this scene, or let the scenes keep changing">Hold this scene</button>
       <button id="vPause" type="button" aria-label="Pause"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="vPauseIcon" fill="currentColor" d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg></button>
       <input id="vVol2" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
     </div>
@@ -1911,7 +1912,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '59';                                    // shown in Info, to check which version is running
+  var BUILD = '60';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -4017,10 +4018,14 @@ function mirrorseaBoot() {
   function cycleIR() { setIR(IR_MODES[(IR_MODES.indexOf(IRC.mode) + 1) % IR_MODES.length]); }
   showIR();
   $('irBtn').addEventListener('click', cycleIR);
-  function showBend() { $('bendBtn').textContent = 'Bend: ' + (BND.on ? 'On' : 'Off'); $('bendBtn').classList.toggle('on', BND.on); }
+  function showBend() {
+    $('bendBtn').textContent = 'Bend: ' + (BND.on ? 'On' : 'Off'); $('bendBtn').classList.toggle('on', BND.on);
+    $('vBend').textContent = 'Glitch: ' + (BND.on ? 'On' : 'Off'); $('vBend').setAttribute('aria-pressed', String(BND.on));
+  }
   function setBend(on) { BND.on = on; try { LS.setItem('mirrorsea.bend', on ? 'on' : 'off'); } catch (e) {} showBend(); }
   showBend();
   $('bendBtn').addEventListener('click', function () { setBend(!BND.on); });
+  $('vBend').addEventListener('click', function () { setBend(!BND.on); });
   function toggleAnalog() {
     analogOn = !analogOn;
     try { LS.setItem('mirrorsea.analog', analogOn ? 'on' : 'off'); } catch (e) {}
@@ -4081,7 +4086,11 @@ function mirrorseaBoot() {
       return;
     }
     if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey) { setHideUi(!hideUi); return; }   // works even right after clicking a button
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
+    // letter keys work even right after clicking a button (the button keeps Enter and Space);
+    // sliders keep their arrow keys; Ctrl, Cmd and Alt shortcuts are left to the browser
+    if (tg === 'INPUT' && (e.target.type !== 'range' && e.target.type !== 'checkbox' || /^Arrow/.test(e.key))) return;
+    if (tg === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'b' || e.key === 'B') setBend(!BND.on);
     else if (e.key === 'v' || e.key === 'V') cycleIR();
     else if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowRight') setScene(sceneIx + 1, false);
