@@ -352,6 +352,7 @@ body.visitor #vDock > * { pointer-events: auto; }
       <button id="scopeBtn" type="button">Scope: Off</button>
       <button id="lookBtn" type="button">Look: Trace</button>
       <button id="analogBtn" type="button">Analog TV: On</button>
+      <button id="bendBtn" type="button" title="Circuit-bent camera glitches, switched by the music (B)">Bend: On</button>
       <button id="pulseBtn" type="button" title="What launches the rings: detected kick drums, or the tempo tracker's beat grid (K)">Pulse: Kick drum</button>
       <button id="qualBtn" type="button">Quality: Auto</button>
       <button id="fullBtn" type="button">Full screen</button>
@@ -1472,11 +1473,11 @@ vec3 reveal(vec3 c, vec2 uv) {
 vec3 present(vec2 uv) {
   if (uAna > 0.5) return analogTV(uImg, uv);
   vec2 px = 1.0 / uSrc;
-  vec3 c = texture2D(uImg, uv).rgb;
-  vec3 n = texture2D(uImg, uv + vec2(0.0, px.y)).rgb;
-  vec3 s = texture2D(uImg, uv - vec2(0.0, px.y)).rgb;
-  vec3 e = texture2D(uImg, uv + vec2(px.x, 0.0)).rgb;
-  vec3 w = texture2D(uImg, uv - vec2(px.x, 0.0)).rgb;
+  vec3 c = bTex(uImg, uv);
+  vec3 n = bTex(uImg, uv + vec2(0.0, px.y));
+  vec3 s = bTex(uImg, uv - vec2(0.0, px.y));
+  vec3 e = bTex(uImg, uv + vec2(px.x, 0.0));
+  vec3 w = bTex(uImg, uv - vec2(px.x, 0.0));
   vec3 mn = min(c, min(min(n, s), min(e, w)));
   vec3 mx = max(c, max(max(n, s), max(e, w)));
   vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
@@ -1882,7 +1883,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '57';                                    // shown in Info, to check which version is running
+  var BUILD = '58';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1916,6 +1917,83 @@ function mirrorseaBoot() {
     '  return c;',
     '}'
   ].join('\n');
+  /* ---------- Circuit bend ----------
+     Emulates a camcorder circuit-bent at its ADC (the chip that turns the image sensor's signal
+     into numbers), as in the SMX-F300 bends played through a "Bend-O-Matic" switch box: each
+     bend point is a wire from a data or clock pin to a switch and a knob. Here they are:
+       bits   - a data line stuck high or shorted, and the low bits lost: posterized colour
+                with hard bright contour bands
+       wrap   - the signal overdriven past full scale, wrapping round to black (solarized bands)
+       tear   - the pixel clock glitching: bands of lines torn sideways, with a skew in them
+       swap   - the sensor's colour lines read in the wrong order
+       smear  - sample-and-hold: pixels stretched into horizontal streaks
+       repeat - the same line read out again and again (vertical stretch)
+     The music works the switches (see bendStep in the page script). */
+  var BEND_GLSL = [
+    'uniform vec4 uBendA, uBendB, uBendC;   // A: on, time, kick, (unused); B: bits, wrap, tear, swap; C: smear, repeat, stuck bit, swap order',
+    'float bh(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
+    'vec2 bendUV(vec2 u) {',
+    '  if (uBendA.x < 0.01) return u;',
+    '  float fr = floor(uBendA.y * 12.0), fr2 = floor(uBendA.y * 4.0);',
+    '  float nb = mix(5.0, 28.0, bh(fr2 * 1.31)), bnd = floor(u.y * nb), inb = fract(u.y * nb);',
+    '  float tear = step(1.0 - 0.5 * uBendB.z, bh(bnd * 7.13 + fr * 3.71));',
+    '  u.x += tear * ((bh(bnd * 3.31 + fr) - 0.5) * 0.3 + (bh(bnd + fr2) - 0.5) * 0.12 * inb) * uBendB.z;',
+    '  float rr = floor(u.y * 36.0), rep = step(1.0 - 0.45 * uBendC.y, bh(rr * 5.17 + fr2 * 2.3));',
+    '  u.y = mix(u.y, (rr + 0.5 * bh(rr + fr2)) / 36.0, rep);',
+    '  float sh = step(1.0 - 0.6 * uBendC.x, bh(bnd * 5.71 + fr2 * 1.9 + 3.0)), q = mix(200.0, 18.0, bh(bnd + fr2 * 0.7));',
+    '  u.x = mix(u.x, (floor(u.x * q) + 0.5) / q, sh);',
+    '  u.x = fract(u.x);',
+    '  return u;',
+    '}',
+    'vec3 bendCol(vec3 c) {',
+    '  if (uBendA.x < 0.01) return c;',
+    '  vec3 v = floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5);',
+    '  v = mod(v * (1.0 + uBendB.y * (0.7 + 0.9 * uBendA.z)), 256.0);',          // overdriven: wraps round
+    '  float drop = floor(uBendB.x * 5.0 + 0.5), stp = exp2(drop);',
+    '  v = floor(v / stp) * stp;',                                               // the low bits lost
+    '  float k = exp2(4.0 + uBendC.z);',
+    '  vec3 bit = mod(floor(v / k), 2.0);',
+    '  v += (1.0 - bit) * k * step(0.35, uBendB.x);',                            // a data line stuck high
+    '  vec3 o = v / 255.0;',
+    '  vec3 sw = uBendC.w < 0.5 ? o.brg : uBendC.w < 1.5 ? o.gbr : o.bgr;',
+    '  return mix(c, mix(o, sw, uBendB.w), uBendA.x);',
+    '}',
+    'vec3 bTex(sampler2D img, vec2 u) { return bendCol(texture2D(img, bendUV(u)).rgb); }'
+  ].join('\n');
+  // the switch box: six bend points (bits, wrap, tear, swap, smear, repeat), each a switch and a knob
+  var BND = { on: true, amt: 0, kick: 0, sw: [0, 0, 0, 0, 0, 0], left: [0, 0, 0, 0, 0, 0], s: [0, 0, 0, 0, 0, 0],
+              pot: [0.6, 0.5, 0.5, 1, 0.6, 0.5], potT: [0.6, 0.5, 0.5, 1, 0.6, 0.5], potAt: 0, u: [0, 0, 0, 0, 0, 0],
+              bit: 0, order: 0, tear: 0, quiet: 0 };
+  try { if (LS.getItem('mirrorsea.bend') === 'off') BND.on = false; } catch (e) {}
+  var POT_LO = [0.3, 0.2, 0.25, 1, 0.3, 0.3], POT_HI = [1, 0.6, 0.8, 1, 0.85, 0.8];
+  function bendStep(dt, kick, snare, allowed) {
+    var B = BND;
+    B.amt += ((B.on && !calm && allowed ? 1 : 0) - B.amt) * Math.min(1, dt * 3);
+    B.kick = Math.max(B.kick * Math.exp(-dt * 8), kick ? 1 : 0);
+    var n = 0, i;
+    for (i = 0; i < 6; i++) { if (B.sw[i]) { B.left[i] -= dt; if (B.left[i] <= 0) B.sw[i] = 0; } n += B.sw[i]; }
+    B.quiet = n ? 0 : B.quiet + dt;
+    // on a kick, now and then a switch is thrown (never more than two on at once, so there
+    // are clean stretches too); after a long clean stretch the next kick always throws one
+    if (kick && n < 2 && (Math.random() < 0.28 || B.quiet > 5)) {
+      var off = []; for (i = 0; i < 6; i++) if (!B.sw[i]) off.push(i);
+      var k = off[Math.floor(Math.random() * off.length)];
+      B.sw[k] = 1; B.left[k] = 1.2 + Math.random() * 4.5; B.quiet = 0;
+      if (Math.random() < 0.5) B.bit = Math.floor(Math.random() * 4);
+      if (Math.random() < 0.5) B.order = Math.floor(Math.random() * 3);
+    }
+    if (snare) B.tear = 1;                            // a snare jolts the clock: a burst of tearing
+    B.tear *= Math.exp(-dt * 7);
+    B.potAt -= dt;                                    // the knobs drift, as if someone were turning them
+    if (B.potAt <= 0) { B.potAt = 2 + Math.random() * 3; for (i = 0; i < 6; i++) B.potT[i] = POT_LO[i] + Math.random() * (POT_HI[i] - POT_LO[i]); }
+    for (i = 0; i < 6; i++) {
+      B.pot[i] += (B.potT[i] - B.pot[i]) * Math.min(1, dt * 0.8);
+      B.s[i] += (B.sw[i] - B.s[i]) * Math.min(1, dt * 25);   // a switch is sudden
+      B.u[i] = B.s[i] * B.pot[i];
+    }
+    B.u[2] = Math.max(B.u[2], B.tear * 0.7);
+    B.u[5] = Math.max(B.u[5], B.tear * 0.35);
+  }
   var analogOn = true;
   try { if (LS.getItem('mirrorsea.analog') === 'off') analogOn = false; } catch (e) {}
   function analogLines(h) { return Math.max(120, Math.min(480, Math.round(h / 2.2))); }
@@ -1928,11 +2006,12 @@ function mirrorseaBoot() {
   try {
     post = gl.createProgram();
     gl.attachShader(post, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
-    gl.attachShader(post, compile(gl.FRAGMENT_SHADER, $('postFrag').textContent.replace('//#ANALOG', ANALOG_GLSL)));
+    gl.attachShader(post, compile(gl.FRAGMENT_SHADER, $('postFrag').textContent.replace('//#ANALOG', BEND_GLSL + '\n' +
+      ANALOG_GLSL.replace('texture2D(img, vec2(u.x, mix(u.y, 1.0 - u.y, uAnaFlip))).rgb', 'bTex(img, vec2(u.x, mix(u.y, 1.0 - u.y, uAnaFlip)))'))));
     gl.bindAttribLocation(post, loc, 'p');
     gl.linkProgram(post);
     if (!gl.getProgramParameter(post, gl.LINK_STATUS)) throw new Error('post link failed');
-    ['uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+    ['uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
     gl.useProgram(post); gl.uniform1i(PU.uWaveR, 1); gl.useProgram(prog);
     fbo = gl.createFramebuffer(); fboTex = gl.createTexture();
     useFbo = true;
@@ -3190,6 +3269,8 @@ function mirrorseaBoot() {
     // guess is involved, so an unusual kick pattern cannot put them on a wrong grid.
     // which event launches a ring: a detected kick drum (default), or the tempo tracker's beat
     var ringHit = pulseMode === 'tempo' ? beatHit : kickD.hit;
+    // the website keeps the intro clean: the bends start at the drop
+    bendStep(dt, ringHit, snareD.hit, !VISIT || (V.el && V.el.currentTime > V.song.drop));
     if (ringHit) {
       var kt = pulseMode === 'tempo' ? now / 1000 : (kickD.hitAt || now / 1000), late = Math.max(0, Math.min(0.2, now / 1000 - kt));
       if (kt - ringLastKick > 0.15 && kt - ringLastKick < 2.5) {
@@ -3356,6 +3437,9 @@ function mirrorseaBoot() {
       gl.uniform1f(PU.uAnaKick, calm ? 0 : beatEnv);
       gl.uniform1f(PU.uAnaLines, analogLines(canvas.height));
       gl.uniform1f(PU.uAnaFlip, 0);
+      gl.uniform4f(PU.uBendA, BND.amt, time, BND.kick, 0);
+      gl.uniform4f(PU.uBendB, BND.u[0], BND.u[1], BND.u[2], BND.u[3]);
+      gl.uniform4f(PU.uBendC, BND.u[4], BND.u[5], BND.bit, BND.order);
       gl.uniform1f(PU.uRevOn, VISIT ? 1 : 0);
       if (VISIT) {
         gl.uniform4f(PU.uRevA, REV[0], REV[1], REV[2], REV[3]);
@@ -3876,6 +3960,10 @@ function mirrorseaBoot() {
     if (scopeShow === 'off') { scopeShow = 'overlay'; try { LS.setItem('mirrorsea.scope', scopeShow); } catch (e) {} }
     showScope();
   }
+  function showBend() { $('bendBtn').textContent = 'Bend: ' + (BND.on ? 'On' : 'Off'); $('bendBtn').classList.toggle('on', BND.on); }
+  function setBend(on) { BND.on = on; try { LS.setItem('mirrorsea.bend', on ? 'on' : 'off'); } catch (e) {} showBend(); }
+  showBend();
+  $('bendBtn').addEventListener('click', function () { setBend(!BND.on); });
   function toggleAnalog() {
     analogOn = !analogOn;
     try { LS.setItem('mirrorsea.analog', analogOn ? 'on' : 'off'); } catch (e) {}
@@ -3937,7 +4025,8 @@ function mirrorseaBoot() {
     }
     if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey) { setHideUi(!hideUi); return; }   // works even right after clicking a button
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
-    if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowRight') setScene(sceneIx + 1, false);
+    if (e.key === 'b' || e.key === 'B') setBend(!BND.on);
+    else if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowRight') setScene(sceneIx + 1, false);
     else if (e.key === 'ArrowLeft') setScene(sceneIx - 1, false);
     else if (e.key === 'f' || e.key === 'F') toggleFull();
     else if (e.key === 'i' || e.key === 'I') toggleInfo();
@@ -4021,7 +4110,7 @@ function mirrorseaBoot() {
   }
   function captureLook() {
     return { v: 1, sceneName: SCENES[sceneIx].name, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
-             analog: analogOn, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
+             analog: analogOn, bend: BND.on, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
              hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere, paint: hydraFacet ? 'strobe' : 'wrap' } : null };
   }
   function applyLook(st) {
@@ -4035,6 +4124,7 @@ function mirrorseaBoot() {
     if (SCOPE_SHOW.indexOf(st.scope) >= 0) scopeShow = st.scope;
     if (typeof st.look === 'number' && st.look >= 0 && st.look < SCOPE_LOOKS.length) scopeLook = st.look;
     if (typeof st.analog === 'boolean') analogOn = st.analog;
+    if (typeof st.bend === 'boolean') setBend(st.bend);
     try {
       LS.setItem('mirrorsea.scope', scopeShow); LS.setItem('mirrorsea.scopeLook', String(scopeLook));
       LS.setItem('mirrorsea.analog', analogOn ? 'on' : 'off');
@@ -4130,7 +4220,7 @@ function mirrorseaBoot() {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 
-  window.__viz = { setScene: setScene, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
+  window.__viz = { bend: BND, setScene: setScene, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
     levels: function () { return { b0: band4[0], b1: band4[1], b2: band4[2], b3: band4[3], bass: bass, mid: mid, treb: treb, energy: energy, kick: beatEnv, snare: snareD.env, hat: hatD.env, spec: Array.prototype.slice.call(specTex, 0, 64) }; },
     kicks: function () { return kickLog.slice(); }, kickCount: function () { return kickD.count; },
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
