@@ -171,6 +171,26 @@ button[hidden], .filebtn[hidden] { display: none; }
   .transport button { flex: 1 1 0; }
   #seek { order: 10; flex: 1 1 100%; }
 }
+/* knobs: turn by dragging up or down (or sideways), the mouse wheel, or the arrow keys;
+   double-click a knob to set it back to where it started */
+.knobs { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 4px; }
+.knob { flex: 0 0 64px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.kdial { width: 52px; height: 52px; border-radius: 50%; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.kdial:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.kdial svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ktrack { fill: none; stroke: rgba(255,255,255,0.14); stroke-width: 3; stroke-linecap: round; }
+.karc { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+.ktick { fill: rgba(255,255,255,0.35); }
+.kcap { fill: url(#kcapGrad); stroke: rgba(0,0,0,0.6); stroke-width: 1; }
+.kgrip { fill: none; stroke: rgba(255,255,255,0.07); stroke-width: 1; }
+.kptr { stroke: #fff; stroke-width: 2.6; stroke-linecap: round; }
+.kname { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.kval { font-size: 11px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; text-align: center; max-width: 68px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.knob.mini { flex: 0 0 auto; }
+.knob.mini .kdial { width: 38px; height: 38px; }
+.knob.mini .kname { font-size: 9px; color: rgba(255,255,255,0.75); }
+.knob.mini .kval { display: none; }
 #meter { height: 4px; display: flex; gap: 4px; }   /* four bars: bass, low mids, high mids, treble */
 #meter i { display: block; height: 100%; flex: 1 1 0; border-radius: 2px; box-shadow: 0 0 0 1px rgba(255,255,255,0.08); background: var(--accent); transform-origin: left center; transform: scaleX(0); transition: transform 0.08s linear; }
 #fail {
@@ -196,7 +216,8 @@ button[hidden], .filebtn[hidden] { display: none; }
 @media (max-width: 560px) {
   #moreBtn { display: inline-flex; }
   #moreRow:not(.open) > button:not(#moreBtn):not(#hideBtn) { display: none; }
-  .strip:not(.open) .meta .check { display: none; }
+  .strip:not(.open) .meta .check, .strip:not(.open) #knobs { display: none; }
+  .knob { flex-basis: 25%; max-width: 72px; }
   .strip { max-height: calc(100% - 96px); overflow-y: auto; }
 }
 /* Hide UI: everything goes away until Show controls, H or Esc brings it back. Moving the
@@ -309,15 +330,16 @@ body.visitor #vDock > * { pointer-events: auto; }
 #vPause { width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
   background: rgba(0,0,0,0.25); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 #vPause svg { width: 16px; height: 16px; }
-#vScene, #vBend { min-height: 0; height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.35);
-  background: rgba(0,0,0,0.25); color: #fff; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
-#vScene[aria-pressed="true"], #vBend[aria-pressed="true"] { background: rgba(255,255,255,0.9); color: #000; }
+#vKnobs { display: flex; gap: 8px; }
 #vDock input[type=range] { width: 110px; }
 @media (max-width: 520px) { .vCtl input[type=range] { width: 90px; } .vCtl { flex-wrap: wrap; justify-content: flex-end; } .vCtl > button { flex: none; } }
 @media (prefers-reduced-motion: reduce) { #vPlay .glow, body.visitor #vDot.on { animation: none; } }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="kcapGrad" cx="40%" cy="32%" r="75%"><stop offset="0" stop-color="#4a5262"/><stop offset="0.6" stop-color="#232833"/><stop offset="1" stop-color="#11141b"/></radialGradient>
+</defs></svg>
 <div id="stage">
   <canvas id="view" aria-label="Animated landscape that moves with the music"></canvas>
 
@@ -344,16 +366,13 @@ body.visitor #vDock > * { pointer-events: auto; }
       <span class="time" id="tDur">0:00</span>
     </div>
     <div id="meter" aria-hidden="true" title="Bass, low mids, high mids, treble"><i></i><i></i><i></i><i></i></div>
+    <div id="knobs" class="knobs" role="group" aria-label="Knobs"></div>
     <div class="row small" id="moreRow">
       <button id="moreBtn" type="button" aria-expanded="false">Settings</button>
       <button id="nextBtn" type="button">Next scene</button>
-      <button id="sceneBtn" type="button" title="Stay on this scene, or change scenes automatically">Scenes: Auto</button>
       <button id="logoBtn" type="button">Logo: Sky</button>
       <button id="scopeBtn" type="button">Scope: Off</button>
       <button id="lookBtn" type="button">Look: Trace</button>
-      <button id="analogBtn" type="button">Analog TV: On</button>
-      <button id="bendBtn" type="button" title="Circuit-bent camera glitches, switched by the music (B)">Bend: On</button>
-      <button id="irBtn" type="button" title="An old CCD camera seeing infrared: Auto (for stretches of the song), Off, NightShot green or Full spectrum (V)">IR camera: Auto</button>
       <button id="pulseBtn" type="button" title="What launches the rings: detected kick drums, or the tempo tracker's beat grid (K)">Pulse: Kick drum</button>
       <button id="qualBtn" type="button">Quality: Auto</button>
       <button id="fullBtn" type="button">Full screen</button>
@@ -366,8 +385,6 @@ body.visitor #vDock > * { pointer-events: auto; }
     </div>
     <div class="meta">
       <span id="status" role="status" aria-live="polite">Starting the graphics. On phones this can take a few seconds the first time.</span>
-      <label class="check" for="sensRange">Sensitivity <input id="sensRange" type="range" min="0.5" max="2.5" step="0.1" value="1"></label>
-      <label class="check" for="autoScenes"><input id="autoScenes" type="checkbox" checked> Change scenes automatically</label>
     </div>
   </div>
 
@@ -399,7 +416,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
       <button id="presetClose" type="button" aria-label="Close presets">Close</button>
     </div>
     <ul id="presetList"></ul>
-    <div class="hp-foot">A preset keeps the scene, logo, scope and look, analog TV, objects, ridges, pulse, sensitivity, auto scene changes, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
+    <div class="hp-foot">A preset keeps the scene, logo, scope and look, every knob, objects, ridges, pulse, and the Hydra code if Hydra is on. Saved in this browser; export to copy them to another device.
 <span class="row"><button id="presetExport" type="button">Export</button><button id="presetImport" type="button">Import</button></span><input id="presetFile" type="file" accept="application/json,.json" hidden></div>
   </div>
   <button id="showUi" type="button">Show controls</button>
@@ -438,8 +455,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
       </nav>
     </div>
     <div class="vCtl">
-      <button id="vBend" class="vPill" type="button" aria-pressed="true" title="Circuit-bent camera glitches">Glitch: On</button>
-      <button id="vScene" class="vPill" type="button" aria-pressed="false" title="Stay on this scene, or let the scenes keep changing">Hold this scene</button>
+      <div id="vKnobs" role="group" aria-label="Knobs"></div>
       <button id="vPause" type="button" aria-label="Pause"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="vPauseIcon" fill="currentColor" d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg></button>
       <input id="vVol2" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
     </div>
@@ -1473,7 +1489,7 @@ vec3 reveal(vec3 c, vec2 uv) {
   return o;
 }
 vec3 present(vec2 uv) {
-  if (uAna > 0.5) return analogTV(uImg, uv);
+  if (uAna > 0.005) return analogTV(uImg, uv);
   vec2 px = 1.0 / uSrc;
   vec3 c = bTex(uImg, uv);
   vec3 n = bTex(uImg, uv + vec2(0.0, px.y));
@@ -1727,12 +1743,15 @@ function mirrorseaBoot() {
     return [].concat(lin(s.skyTop), lin(s.skyHor), lin(s.sunCol), [s.sunAz, s.sunEl], lin(s.terA), lin(s.terB), lin(s.water),
       lin(s.pilCol), lin(s.sphTint), lin(s.aur), s.A, s.B, s.C, [s.speed], s.D || [0, 0, 0, 0]);
   }
+  var onSceneSet = null;
   var sceneIx = 0, P = flat(SCENES[0]), Pfrom = P.slice(), Pto = P.slice(), blend = 1, sceneClock = 0;
   function setScene(i, instant) {
     sceneIx = (i + SCENES.length) % SCENES.length;
     Pfrom = P.slice(); Pto = flat(SCENES[sceneIx]); blend = instant ? 1 : 0; sceneClock = 0;
     if (instant) P = Pto.slice();
     $('sceneName').textContent = SCENES[sceneIx].name;
+    if (onSceneSet) onSceneSet(sceneIx);              // the Scene knobs follow
+    if (!VISIT) { try { LS.setItem('mirrorsea.scene', SCENES[sceneIx].name); } catch (e) {} }
   }
 
   /* ---------- WebGL ---------- */
@@ -1912,7 +1931,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '61';                                    // shown in Info, to check which version is running
+  var BUILD = '62';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1920,18 +1939,19 @@ function mirrorseaBoot() {
     'float ahash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
     'vec3 toYIQ(vec3 c) { return vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312))); }',
     'vec3 toRGB(vec3 y) { return vec3(y.x + 0.956 * y.y + 0.621 * y.z, y.x - 0.272 * y.y - 0.647 * y.z, y.x - 1.106 * y.y + 1.703 * y.z); }',
+    // uAna is how far the Analog knob is turned: 0 is a clean picture, 1 the full old-TV look
     'vec3 analogTV(sampler2D img, vec2 uv) {',
-    '  float L = uAnaLines, t = uAnaTime;',
+    '  float L = uAnaLines, t = uAnaTime, k = clamp(uAna, 0.0, 1.0);',
     '  float line = floor(uv.y * L);',
-    '  float jit = (ahash(line * 1.7 + floor(t * 30.0)) - 0.5) * (0.0012 + 0.0 * uAnaKick);',
+    '  float jit = (ahash(line * 1.7 + floor(t * 30.0)) - 0.5) * 0.0012;',
     '  float band = 1.0 - fract(t * 0.045);',
-    '  float tb = smoothstep(0.035, 0.0, abs(uv.y - band));',
-    '  jit += tb * (ahash(line * 3.3 + t) - 0.5) * 0.025;',
+    '  float tb = smoothstep(0.035, 0.0, abs(uv.y - band)) * k;',
+    '  jit = jit * k + tb * (ahash(line * 3.3 + t) - 0.5) * 0.025;',
     '  vec2 cc = uv - 0.5;',
-    '  vec2 u = 0.5 + cc * (0.965 + 0.09 * dot(cc, cc));',
+    '  vec2 u = 0.5 + cc * (1.0 - 0.035 * k + 0.09 * k * dot(cc, cc));',
     '  u.x += jit;',
     '  if (u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0) return vec3(0.0);',
-    '  float cw = 1.6 / L;',
+    '  float cw = 1.6 / L * k;',
     '  vec3 y0 = toYIQ(aTex(img, u));',
     '  vec3 yA = toYIQ(aTex(img, u - vec2(cw, 0.0)));',
     '  vec3 yB = toYIQ(aTex(img, u - vec2(cw * 2.0, 0.0)));',
@@ -1939,10 +1959,10 @@ function mirrorseaBoot() {
     '  float Y = y0.x * 0.7 + (yA.x + yC.x) * 0.15;',
     '  vec2 IQ = (yA.yz * 0.35 + yB.yz * 0.3 + y0.yz * 0.25 + yC.yz * 0.1) * 1.15;',
     '  vec3 c = clamp(toRGB(vec3(Y, IQ)), 0.0, 1.0);',
-    '  c *= (0.72 + 0.28 * pow(abs(sin(uv.y * L * 3.14159)), 0.6)) * 1.12;',
+    '  c *= mix(1.0, (0.72 + 0.28 * pow(abs(sin(uv.y * L * 3.14159)), 0.6)) * 1.12, k);',
     '  c += tb * 0.05;',
-    '  c += (ahash(dot(floor(gl_FragCoord.xy), vec2(1.0, 113.0)) * 0.013 + t * 7.0) - 0.5) * 0.05;',
-    '  c *= 0.55 + 0.45 * smoothstep(0.82, 0.3, length(cc * vec2(1.0, 1.15)));',
+    '  c += (ahash(dot(floor(gl_FragCoord.xy), vec2(1.0, 113.0)) * 0.013 + t * 7.0) - 0.5) * 0.05 * k;',
+    '  c *= mix(1.0, 0.55 + 0.45 * smoothstep(0.82, 0.3, length(cc * vec2(1.0, 1.15))), k);',
     '  return c;',
     '}'
   ].join('\n');
@@ -1989,63 +2009,34 @@ function mirrorseaBoot() {
     '}',
     'vec3 bTex(sampler2D img, vec2 u) { return bendCol(texture2D(img, bendUV(u)).rgb); }'
   ].join('\n');
-  // the switch box: six bend points (bits, wrap, tear, swap, smear, repeat), each a switch and a knob
-  var BND = { on: true, amt: 0, kick: 0, sw: [0, 0, 0, 0, 0, 0], left: [0, 0, 0, 0, 0, 0], s: [0, 0, 0, 0, 0, 0],
-              pot: [0.6, 0.5, 0.5, 1, 0.6, 0.5], potT: [0.6, 0.5, 0.5, 1, 0.6, 0.5], potAt: 0, u: [0, 0, 0, 0, 0, 0],
-              bit: 0, order: 0, tear: 0, quiet: 0 };
-  try { if (LS.getItem('mirrorsea.bend') === 'off') BND.on = false; } catch (e) {}
-  var POT_LO = [0.3, 0.2, 0.25, 1, 0.3, 0.3], POT_HI = [1, 0.6, 0.8, 1, 0.85, 0.8];
+  // the switch box: six bend points (bits, wrap, tear, swap, smear, repeat). The Bend knob sets
+  // how hard, and the Type knob which points are wired in. Nothing switches by itself: the
+  // music only pushes the bend a little harder on each kick (and a snare jolts the tearing).
+  var BEND_TYPES = ['Bits', 'Wrap', 'Tear', 'Swap', 'Smear', 'Repeat', 'Mix'];
+  var BEND_WIRE = [[1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0],
+                   [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1], [1, 0, 1, 0, 1, 0]];
+  var BND = { level: 0, type: 6, amt: 0, kick: 0, u: [0, 0, 0, 0, 0, 0], bit: 1, order: 0, tear: 0 };
+  var POT_HI = [1, 0.6, 0.8, 1, 0.85, 0.8];
   function bendStep(dt, kick, snare, allowed) {
-    var B = BND;
-    B.amt += ((B.on && !calm && allowed ? 1 : 0) - B.amt) * Math.min(1, dt * 3);
+    var B = BND, lv = allowed && !calm ? B.level : 0, w = BEND_WIRE[B.type] || BEND_WIRE[6];
+    B.amt += ((lv > 0.002 ? 1 : 0) - B.amt) * Math.min(1, dt * 6);
     B.kick = Math.max(B.kick * Math.exp(-dt * 8), kick ? 1 : 0);
-    var n = 0, i;
-    for (i = 0; i < 6; i++) { if (B.sw[i]) { B.left[i] -= dt; if (B.left[i] <= 0) B.sw[i] = 0; } n += B.sw[i]; }
-    B.quiet = n ? 0 : B.quiet + dt;
-    // on a kick, now and then a switch is thrown (never more than two on at once, so there
-    // are clean stretches too); after a long clean stretch the next kick always throws one
-    if (kick && n < 2 && (Math.random() < 0.28 || B.quiet > 5)) {
-      var off = []; for (i = 0; i < 6; i++) if (!B.sw[i]) off.push(i);
-      var k = off[Math.floor(Math.random() * off.length)];
-      B.sw[k] = 1; B.left[k] = 1.2 + Math.random() * 4.5; B.quiet = 0;
-      if (Math.random() < 0.5) B.bit = Math.floor(Math.random() * 4);
-      if (Math.random() < 0.5) B.order = Math.floor(Math.random() * 3);
-    }
-    if (snare) B.tear = 1;                            // a snare jolts the clock: a burst of tearing
+    if (snare) B.tear = 1;
     B.tear *= Math.exp(-dt * 7);
-    B.potAt -= dt;                                    // the knobs drift, as if someone were turning them
-    if (B.potAt <= 0) { B.potAt = 2 + Math.random() * 3; for (i = 0; i < 6; i++) B.potT[i] = POT_LO[i] + Math.random() * (POT_HI[i] - POT_LO[i]); }
-    for (i = 0; i < 6; i++) {
-      B.pot[i] += (B.potT[i] - B.pot[i]) * Math.min(1, dt * 0.8);
-      B.s[i] += (B.sw[i] - B.s[i]) * Math.min(1, dt * 25);   // a switch is sudden
-      B.u[i] = B.s[i] * B.pot[i];
-    }
-    B.u[2] = Math.max(B.u[2], B.tear * 0.7);
-    B.u[5] = Math.max(B.u[5], B.tear * 0.35);
+    var push = Math.min(1, lv * (1 + 0.3 * B.kick));
+    for (var i = 0; i < 6; i++) B.u[i] += (w[i] * POT_HI[i] * push - B.u[i]) * Math.min(1, dt * 12);
+    if (w[2]) B.u[2] = Math.max(B.u[2], B.tear * 0.7 * Math.min(1, lv * 1.5));
   }
-  // Infrared camera mode: Off, Auto (the filter swings out for stretches of the song), NightShot, Full spectrum
-  var IR_MODES = ['auto', 'off', 'nightshot', 'full'], IR_LABEL = { auto: 'IR camera: Auto', off: 'IR camera: Off', nightshot: 'IR camera: NightShot', full: 'IR camera: Full spectrum' };
-  var IRC = { mode: 'auto', amt: 0, look: 0, lookT: 0, flash: 0, on: false, wait: 18, left: 0 };
-  try { var irm = LS.getItem('mirrorsea.ir'); if (IR_MODES.indexOf(irm) >= 0) IRC.mode = irm; } catch (e) {}
+  // Infrared camera: the IR knob swings the filter out (how far), the Color knob picks
+  // NightShot green (left) through full-spectrum pink (right). Kicks flare the exposure.
+  var IRC = { level: 0, color: 0, amt: 0, look: 0, flash: 0 };
   function irStep(dt, kick, allowed) {
-    var C = IRC, want = false;
-    if (C.mode === 'nightshot' || C.mode === 'full') { want = true; C.lookT = C.mode === 'full' ? 1 : 0; }
-    else if (C.mode === 'auto' && allowed) {
-      // now and then, on a kick, the filter swings out for 8 to 16 seconds, then back
-      if (C.on) { C.left -= dt; if (C.left <= 0) { C.on = false; C.wait = 20 + Math.random() * 25; C.flash = 1; } }
-      else { C.wait -= dt; if (C.wait <= 0 && kick) { C.on = true; C.left = 8 + Math.random() * 8; C.lookT = Math.random() < 0.65 ? 0 : 1; C.flash = 1; } }
-      want = C.on;
-    } else C.on = false;
-    if (calm) want = false;
-    // the filter is a little flap: it flips fast, and the exposure flares as it does
-    var was = C.amt;
-    C.amt += ((want ? 1 : 0) - C.amt) * Math.min(1, dt * 9);
-    if ((was < 0.05) !== (C.amt < 0.05) && !calm) C.flash = 1;
-    C.look += (C.lookT - C.look) * Math.min(1, dt * 6);
-    C.flash = Math.max(C.flash * Math.exp(-dt * 4), kick ? 0.45 : 0);
+    var C = IRC, want = allowed && !calm ? C.level : 0;
+    C.amt += (want - C.amt) * Math.min(1, dt * 9);
+    C.look += (C.color - C.look) * Math.min(1, dt * 6);
+    C.flash = Math.max(C.flash * Math.exp(-dt * 4), kick && C.amt > 0.05 ? 0.45 : 0);
   }
-  var analogOn = true;
-  try { if (LS.getItem('mirrorsea.analog') === 'off') analogOn = false; } catch (e) {}
+  var analogAmt = 1, speedK = 1;                      // the Analog and Speed knobs
   function analogLines(h) { return Math.max(120, Math.min(480, Math.round(h / 2.2))); }
 
   /* ---------- Upscaler ----------
@@ -3113,20 +3104,7 @@ function mirrorseaBoot() {
   function smoothstep(e0, e1, x) { var u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return u * u * (3 - 2 * u); }
 
   /* ---------- Frame loop ---------- */
-  var skipFrame = false, autoChk = $('autoScenes');
-  // Scenes change on their own, or stay on one (remembered for next time)
-  function setAutoScenes(on, save) {
-    autoChk.checked = on;
-    $('sceneBtn').textContent = on ? 'Scenes: Auto' : 'Scenes: Hold';
-    $('sceneBtn').classList.toggle('on', !on);
-    $('vScene').textContent = on ? 'Hold this scene' : 'Holding this scene';
-    $('vScene').setAttribute('aria-pressed', String(!on));
-    if (save) { try { LS.setItem('mirrorsea.autoScenes', on ? 'on' : 'off'); } catch (e) {} }
-  }
-  try { setAutoScenes(LS.getItem('mirrorsea.autoScenes') !== 'off', false); } catch (e) { setAutoScenes(true, false); }
-  autoChk.addEventListener('change', function () { setAutoScenes(autoChk.checked, true); });
-  $('sceneBtn').addEventListener('click', function () { setAutoScenes(!autoChk.checked, true); });
-  $('vScene').addEventListener('click', function () { setAutoScenes(!autoChk.checked, true); });
+  var skipFrame = false;
   var RING_STEP = 34;                                 // world units a kick ring travels per beat
   var pulseMode = 'kick';
   try { if (LS.getItem('mirrorsea.pulse') === 'tempo') pulseMode = 'tempo'; } catch (e) {}
@@ -3214,13 +3192,12 @@ function mirrorseaBoot() {
       var kb = blend * blend * (3 - 2 * blend);
       for (var i = 0; i < P.length; i++) P[i] = Pfrom[i] + (Pto[i] - Pfrom[i]) * kb;
     }
-    if (autoChk.checked && !frozen && ((sceneClock > 26 && beatHit) || sceneClock > 36)) setScene(sceneIx + 1, false);
 
     // camera speed follows the music's overall energy, eased over a few seconds, so the
     // flight speeds up and slows down smoothly and never lurches on a beat
     var motion = calm ? 0.4 : 1;
     camEnergy += (energy - camEnergy) * Math.min(1, dt * 0.5);
-    var target = P[40] * motion * (0.8 + 1.3 * camEnergy);
+    var target = P[40] * motion * speedK * (0.8 + 1.3 * camEnergy);
     vel += (target - vel) * Math.min(1, dt * 1.2);
     camZ += vel * dt;
     if (VISIT) {
@@ -3429,7 +3406,7 @@ function mirrorseaBoot() {
       var up = canvas.width / rw;                     // how much the image is being enlarged
       gl.uniform1f(PU.uAmt, up > 1.05 ? Math.min(1, 0.35 + (up - 1) * 0.8) : 0);
       // analog look here, unless Hydra covers the screen: then it goes on Hydra's canvas instead
-      gl.uniform1f(PU.uAna, analogOn && !(hydraOn && hydraWhere !== 'objects') ? 1 : 0);
+      gl.uniform1f(PU.uAna, !(hydraOn && hydraWhere !== 'objects') ? analogAmt : 0);
       gl.uniform1f(PU.uAnaTime, time);
       gl.uniform1f(PU.uAnaKick, calm ? 0 : beatEnv);
       gl.uniform1f(PU.uAnaLines, analogLines(canvas.height));
@@ -3594,7 +3571,7 @@ function mirrorseaBoot() {
           uniforms: {
             tex0: function () { return hydra.output.getCurrent(); },
             resolution: function () { return [hydraCv.width, hydraCv.height]; },
-            uAna: 1,
+            uAna: function () { return analogAmt; },
             uAnaFlip: 1,                                 // Hydra's picture is stored upside down
             uAnaTime: function () { return time; },
             uAnaKick: function () { return calm ? 0 : beatEnv; },
@@ -3677,7 +3654,7 @@ function mirrorseaBoot() {
     var failed = null, warn = console.warn;
     if (hydraWatch > 0) console.warn = function () { failed = Array.prototype.join.call(arguments, ' '); };
     try { hydra.tick(Math.min(100, raw * 1000)); } catch (e) { failed = String(e.message || e); }
-    if (analogOn && hydraAnalog && hydraWhere !== 'objects' && !hydra.isRenderingAll) {
+    if (analogAmt > 0.005 && hydraAnalog && hydraWhere !== 'objects' && !hydra.isRenderingAll) {
       try { hydraAnalog(); } catch (e) {}
     }
     if (hydraWhere !== 'screen') {
@@ -3933,18 +3910,10 @@ function mirrorseaBoot() {
               quality === 'fast' ? 'Fast: low resolution for slower devices.' :
               'Auto: as sharp as this device can keep smooth.');
   });
-  try { var sv0 = parseFloat(LS.getItem('mirrorsea.sens')); if (sv0 >= 0.5 && sv0 <= 2.5) sens = sv0; } catch (e) {}
-  $('sensRange').value = sens;
-  $('sensRange').addEventListener('input', function () {
-    sens = parseFloat(this.value) || 1;
-    try { LS.setItem('mirrorsea.sens', String(sens)); } catch (e) {}
-  });
   function showScope() {
     $('scopeBtn').textContent = SCOPE_SHOW_LABEL[scopeShow];
     $('scopeBtn').classList.toggle('on', scopeShow !== 'off');
     $('lookBtn').textContent = 'Look: ' + SCOPE_LOOKS[scopeLook];
-    $('analogBtn').textContent = 'Analog TV: ' + (analogOn ? 'On' : 'Off');
-    $('analogBtn').classList.toggle('on', analogOn);
   }
   function cycleScope() {
     scopeShow = SCOPE_SHOW[(SCOPE_SHOW.indexOf(scopeShow) + 1) % SCOPE_SHOW.length];
@@ -3956,24 +3925,6 @@ function mirrorseaBoot() {
     try { LS.setItem('mirrorsea.scopeLook', String(scopeLook)); } catch (e) {}
     if (SCOPE_LOOKS[scopeLook] === 'Strobe') setStatus('Strobe flashes on every beat. It can trigger seizures in people with photosensitive epilepsy.');
     if (scopeShow === 'off') { scopeShow = 'overlay'; try { LS.setItem('mirrorsea.scope', scopeShow); } catch (e) {} }
-    showScope();
-  }
-  function showIR() { $('irBtn').textContent = IR_LABEL[IRC.mode]; $('irBtn').classList.toggle('on', IRC.mode !== 'off'); }
-  function setIR(m) { if (IR_MODES.indexOf(m) < 0) return; IRC.mode = m; try { LS.setItem('mirrorsea.ir', m); } catch (e) {} showIR(); }
-  function cycleIR() { setIR(IR_MODES[(IR_MODES.indexOf(IRC.mode) + 1) % IR_MODES.length]); }
-  showIR();
-  $('irBtn').addEventListener('click', cycleIR);
-  function showBend() {
-    $('bendBtn').textContent = 'Bend: ' + (BND.on ? 'On' : 'Off'); $('bendBtn').classList.toggle('on', BND.on);
-    $('vBend').textContent = 'Glitch: ' + (BND.on ? 'On' : 'Off'); $('vBend').setAttribute('aria-pressed', String(BND.on));
-  }
-  function setBend(on) { BND.on = on; try { LS.setItem('mirrorsea.bend', on ? 'on' : 'off'); } catch (e) {} showBend(); }
-  showBend();
-  $('bendBtn').addEventListener('click', function () { setBend(!BND.on); });
-  $('vBend').addEventListener('click', function () { setBend(!BND.on); });
-  function toggleAnalog() {
-    analogOn = !analogOn;
-    try { LS.setItem('mirrorsea.analog', analogOn ? 'on' : 'off'); } catch (e) {}
     showScope();
   }
   function showPulse() {
@@ -3991,7 +3942,6 @@ function mirrorseaBoot() {
   showPulse();
   $('scopeBtn').addEventListener('click', cycleScope);
   $('lookBtn').addEventListener('click', cycleLook);
-  $('analogBtn').addEventListener('click', toggleAnalog);
   showScope();
   $('nextBtn').addEventListener('click', function () { setScene(sceneIx + 1, false); });
   var fsOK = !!(stage.requestFullscreen && document.fullscreenEnabled);
@@ -4036,15 +3986,15 @@ function mirrorseaBoot() {
     if (tg === 'INPUT' && (e.target.type !== 'range' && e.target.type !== 'checkbox' || /^Arrow/.test(e.key))) return;
     if (tg === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'b' || e.key === 'B') setBend(!BND.on);
-    else if (e.key === 'v' || e.key === 'V') cycleIR();
+    if (e.key === 'b' || e.key === 'B') knobFlip('bend');
+    else if (e.key === 'v' || e.key === 'V') knobFlip('ir');
     else if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowRight') setScene(sceneIx + 1, false);
     else if (e.key === 'ArrowLeft') setScene(sceneIx - 1, false);
     else if (e.key === 'f' || e.key === 'F') toggleFull();
     else if (e.key === 'i' || e.key === 'I') toggleInfo();
     else if (e.key === 's' || e.key === 'S') cycleScope();
     else if (e.key === 'm' || e.key === 'M') cycleLook();
-    else if (e.key === 't' || e.key === 'T') toggleAnalog();
+    else if (e.key === 't' || e.key === 'T') knobFlip('analog');
     else if (e.key === 'k' || e.key === 'K') togglePulse();
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
     else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
@@ -4110,6 +4060,149 @@ function mirrorseaBoot() {
   $('showUi').addEventListener('click', function () { setHideUi(false); });
   ['pointermove', 'pointerdown'].forEach(function (ev) { window.addEventListener(ev, peek, { passive: true }); });
 
+  /* ---------- Knobs ----------
+     Hardware-style rotary knobs. Drag up or right to turn one up, down or left to turn it
+     down (hold Shift for fine moves), or use the mouse wheel or the arrow keys. Double-click
+     or double-tap to set it back to where it started. A stepped knob (Scene, Type) clicks
+     between positions, and a tap moves it on one. Each knob is remembered for next time. */
+  var KN = {};
+  function kPt(a, r) { var t = a * Math.PI / 180; return (24 + r * Math.sin(t)).toFixed(2) + ' ' + (24 - r * Math.cos(t)).toFixed(2); }
+  function kArc(a0, a1, r) { return a1 - a0 < 0.5 ? '' : 'M' + kPt(a0, r) + 'A' + r + ' ' + r + ' 0 ' + (a1 - a0 > 180 ? 1 : 0) + ' 1 ' + kPt(a1, r); }
+  function pct(v) { return Math.round(v * 100) + '%'; }
+  function offPct(v) { return v < 0.005 ? 'Off' : pct(v); }
+  var KNOB_SPECS = [
+    { id: 'scene', name: 'Scene', min: 0, max: SCENES.length - 1, step: 1, def: 0, labels: SCENES.map(function (c) { return c.name; }),
+      set: function (v) { if (v !== sceneIx) setScene(v, false); } },
+    { id: 'sens', name: 'Sensitivity', short: 'Sens', min: 0.5, max: 2.5, step: 0.05, def: 1, fmt: pct, set: function (v) { sens = v; } },
+    { id: 'speed', name: 'Speed', min: 0.25, max: 2, step: 0.05, def: 1, fmt: pct, set: function (v) { speedK = v; } },
+    { id: 'analog', name: 'Analog TV', short: 'Analog', min: 0, max: 1, step: 0.01, def: 1, fmt: offPct, set: function (v) { analogAmt = v; } },
+    { id: 'bend', name: 'Circuit bend', short: 'Bend', min: 0, max: 1, step: 0.01, def: VISIT ? 0.3 : 0, fmt: offPct, set: function (v) { BND.level = v; } },
+    { id: 'btype', name: 'Bend type', short: 'Type', min: 0, max: BEND_TYPES.length - 1, step: 1, def: 6, labels: BEND_TYPES, set: function (v) { BND.type = v; } },
+    { id: 'ir', name: 'Infrared camera', short: 'IR', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { IRC.level = v; } },
+    { id: 'irc', name: 'Infrared color', short: 'IR color', min: 0, max: 1, step: 0.01, def: 0,
+      fmt: function (v) { return v < 0.15 ? 'Green' : v > 0.85 ? 'Pink' : 'Mixed'; }, set: function (v) { IRC.color = v; } }
+  ];
+  function knobText(k, v) { return k.labels ? k.labels[Math.round(v)] : k.fmt ? k.fmt(v) : String(v); }
+  function knobShow(id, v) {
+    var k = KN[id]; if (!k) return;
+    k.v = v;
+    var a = -135 + 270 * (v - k.min) / (k.max - k.min), txt = knobText(k, v);
+    k.views.forEach(function (w) {
+      w.ptr.setAttribute('transform', 'rotate(' + a.toFixed(1) + ' 24 24)');
+      w.arc.setAttribute('d', kArc(-135, a, 21));
+      w.dial.setAttribute('aria-valuenow', String(Math.round(v * 100) / 100));
+      w.dial.setAttribute('aria-valuetext', txt);
+      w.val.textContent = txt;
+      w.dial.title = k.name + ': ' + txt;
+    });
+  }
+  function knobSet(id, v, save) {
+    var k = KN[id]; if (!k || typeof v !== 'number' || isNaN(v)) return;
+    v = Math.max(k.min, Math.min(k.max, Math.round((v - k.min) / k.step) * k.step + k.min));
+    v = Math.round(v * 1000) / 1000;
+    if (v > k.min) k.last = v;
+    k.set(v);
+    knobShow(id, v);
+    if (save !== false && id !== 'scene') { try { LS.setItem('mirrorsea.knob.' + id, String(v)); } catch (e) {} }
+  }
+  // B, V and T: an effect knob all the way down, or back to where it was
+  function knobFlip(id) {
+    var k = KN[id]; if (!k) return;
+    knobSet(id, k.v > k.min ? k.min : (k.last > k.min ? k.last : (k.def > k.min ? k.def : 0.5)));
+    setStatus(k.name + ': ' + knobText(k, k.v));
+  }
+  function knobValues() { var o = {}; KNOB_SPECS.forEach(function (k) { o[k.id] = KN[k.id].v; }); return o; }
+  function mountKnob(id, host, mini) {
+    var k = KN[id], NS = 'http://www.w3.org/2000/svg';
+    var box = document.createElement('div'); box.className = 'knob' + (mini ? ' mini' : '');
+    var dial = document.createElement('div'); dial.className = 'kdial'; dial.tabIndex = 0;
+    dial.setAttribute('role', 'slider'); dial.setAttribute('aria-label', k.name);
+    dial.setAttribute('aria-valuemin', String(k.min)); dial.setAttribute('aria-valuemax', String(k.max));
+    var svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('aria-hidden', 'true');
+    function el(tag, at, parent) { var e = document.createElementNS(NS, tag); for (var n in at) e.setAttribute(n, at[n]); (parent || svg).appendChild(e); return e; }
+    el('path', { 'class': 'ktrack', d: kArc(-135, 135, 21) });
+    var arc = el('path', { 'class': 'karc' });
+    if (k.labels) for (var i = 0; i < k.labels.length; i++) {
+      var p = kPt(-135 + 270 * i / (k.labels.length - 1), 23.6).split(' ');
+      el('circle', { 'class': 'ktick', cx: p[0], cy: p[1], r: 1.1 });
+    }
+    el('circle', { 'class': 'kcap', cx: 24, cy: 24, r: 15.5 });
+    el('circle', { 'class': 'kgrip', cx: 24, cy: 24, r: 12.5 });
+    var ptr = el('g', {});
+    el('line', { 'class': 'kptr', x1: 24, y1: 11, x2: 24, y2: 17.5 }, ptr);
+    dial.appendChild(svg); box.appendChild(dial);
+    var nm = document.createElement('span'); nm.className = 'kname'; nm.textContent = mini && id === 'bend' ? 'Glitch' : (k.short || k.name); box.appendChild(nm);
+    var val = document.createElement('span'); val.className = 'kval'; box.appendChild(val);
+    host.appendChild(box);
+    k.views.push({ dial: dial, ptr: ptr, arc: arc, val: val });
+    var drag = null, tapAt = 0;
+    dial.addEventListener('pointerdown', function (e) {
+      if (e.button) return;
+      e.preventDefault();
+      try { dial.setPointerCapture(e.pointerId); } catch (x) {}
+      dial.focus({ preventScroll: true });
+      drag = { x: e.clientX, y: e.clientY, v: k.v, moved: false, id: e.pointerId };
+    });
+    dial.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var d = (drag.y - e.clientY) + (e.clientX - drag.x);
+      if (Math.abs(d) > 3) drag.moved = true;
+      if (!drag.moved) return;
+      if (k.labels) knobSet(id, drag.v + Math.round(d / 26));
+      else knobSet(id, drag.v + d / (e.shiftKey ? 600 : 150) * (k.max - k.min));
+    });
+    function end(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var moved = drag.moved; drag = null;
+      if (moved || e.type === 'pointercancel') return;
+      var now = performance.now(), dbl = now - tapAt < 350; tapAt = now;
+      if (k.labels) knobSet(id, k.v >= k.max ? k.min : k.v + 1);         // a tap clicks a stepped knob on one
+      else if (dbl) knobSet(id, k.def);                                   // a double tap sets it back
+    }
+    dial.addEventListener('pointerup', end);
+    dial.addEventListener('pointercancel', end);
+    dial.addEventListener('dblclick', function (e) { e.preventDefault(); if (!k.labels) knobSet(id, k.def); });
+    dial.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var dir = (e.deltaY < 0 || e.deltaX > 0) ? 1 : -1;
+      knobSet(id, k.v + dir * (k.labels ? 1 : (k.max - k.min) / 40));
+    }, { passive: false });
+    dial.addEventListener('keydown', function (e) {
+      var st = k.labels ? 1 : (k.max - k.min) / 50, nv = null;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') nv = k.v + st;
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') nv = k.v - st;
+      else if (e.key === 'PageUp') nv = k.v + st * 5;
+      else if (e.key === 'PageDown') nv = k.v - st * 5;
+      else if (e.key === 'Home') nv = k.min;
+      else if (e.key === 'End') nv = k.max;
+      if (nv === null) return;
+      e.preventDefault(); e.stopPropagation();
+      knobSet(id, nv);
+    });
+  }
+  (function () {
+    var saved = function (id) { try { var x = LS.getItem('mirrorsea.knob.' + id); return x === null ? null : parseFloat(x); } catch (e) { return null; } };
+    // settings from before the knobs
+    var old = {};
+    try {
+      var sv = parseFloat(LS.getItem('mirrorsea.sens')); if (sv >= 0.5 && sv <= 2.5) old.sens = sv;
+      if (LS.getItem('mirrorsea.analog') === 'off') old.analog = 0;
+      var im = LS.getItem('mirrorsea.ir'); if (im === 'nightshot') old.ir = 1; else if (im === 'full') { old.ir = 1; old.irc = 1; }
+    } catch (e) {}
+    if (!VISIT) {                                     // the app opens on the scene it was left on
+      try { var si = SCENES.map(function (c) { return c.name; }).indexOf(LS.getItem('mirrorsea.scene')); if (si > 0) setScene(si, true); } catch (e) {}
+    }
+    KNOB_SPECS.forEach(function (k) {
+      KN[k.id] = k; k.views = []; k.v = k.def; k.last = k.def;
+      var v = k.id === 'scene' ? sceneIx : saved(k.id);
+      if (v === null || isNaN(v)) v = old[k.id] != null ? old[k.id] : k.def;
+      knobSet(k.id, v, false);
+    });
+    KNOB_SPECS.forEach(function (k) { mountKnob(k.id, $('knobs'), false); knobShow(k.id, k.v); });
+    onSceneSet = function (i) { knobShow('scene', i); };
+    ['scene', 'bend'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
+  })();
+
   /* ---------- Presets ---------- */
   var PKEY = 'mirrorsea.presets';
   function loadPresets() {
@@ -4121,8 +4214,8 @@ function mirrorseaBoot() {
     catch (e) { setStatus('Could not save presets in this browser (storage is full or blocked).'); return false; }
   }
   function captureLook() {
-    return { v: 1, sceneName: SCENES[sceneIx].name, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
-             analog: analogOn, bend: BND.on, ir: IRC.mode, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
+    return { v: 2, sceneName: SCENES[sceneIx].name, logo: logoMode, scope: scopeShow, look: scopeLook,
+             knobs: knobValues(), pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
              hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere, paint: hydraFacet ? 'strobe' : 'wrap' } : null };
   }
   function applyLook(st) {
@@ -4131,23 +4224,19 @@ function mirrorseaBoot() {
     var sn = typeof st.sceneName === 'string' ? st.sceneName : typeof st.scene === 'number' ? OLD[st.scene] : '';
     var si = SCENES.map(function (c) { return c.name; }).indexOf(sn);
     if (SCENES[si]) setScene(si, false);
-    if (typeof st.autoScenes === 'boolean') setAutoScenes(st.autoScenes, true);
     if (LOGO_MODES.indexOf(st.logo) >= 0) setLogo(st.logo);
     if (SCOPE_SHOW.indexOf(st.scope) >= 0) scopeShow = st.scope;
     if (typeof st.look === 'number' && st.look >= 0 && st.look < SCOPE_LOOKS.length) scopeLook = st.look;
-    if (typeof st.analog === 'boolean') analogOn = st.analog;
-    if (typeof st.bend === 'boolean') setBend(st.bend);
-    if (typeof st.ir === 'string') setIR(st.ir);
-    try {
-      LS.setItem('mirrorsea.scope', scopeShow); LS.setItem('mirrorsea.scopeLook', String(scopeLook));
-      LS.setItem('mirrorsea.analog', analogOn ? 'on' : 'off');
-    } catch (e) {}
+    // older presets had switches where the knobs are now
+    var kv = st.knobs && typeof st.knobs === 'object' ? st.knobs : {};
+    if (typeof st.analog === 'boolean' && kv.analog == null) kv.analog = st.analog ? 1 : 0;
+    if (typeof st.bend === 'boolean' && kv.bend == null) kv.bend = st.bend ? 0.35 : 0;
+    if (typeof st.ir === 'string' && kv.ir == null) { kv.ir = st.ir === 'nightshot' || st.ir === 'full' ? 1 : 0; if (st.ir === 'full') kv.irc = 1; }
+    if (typeof st.sens === 'number' && kv.sens == null) kv.sens = st.sens;
+    Object.keys(kv).forEach(function (id) { if (id !== 'scene' && typeof kv[id] === 'number') knobSet(id, kv[id]); });
+    try { LS.setItem('mirrorsea.scope', scopeShow); LS.setItem('mirrorsea.scopeLook', String(scopeLook)); } catch (e) {}
     showScope();
     if ((st.pulse === 'kick' || st.pulse === 'tempo') && st.pulse !== pulseMode) togglePulse();
-    if (typeof st.sens === 'number' && st.sens >= 0.5 && st.sens <= 2.5) {
-      sens = st.sens; $('sensRange').value = sens;
-      try { LS.setItem('mirrorsea.sens', String(sens)); } catch (e) {}
-    }
     if (typeof st.ridges === 'boolean') setRidges(st.ridges);
     if (typeof st.shapes === 'boolean') setShapes(st.shapes);
     if (st.hydra && typeof st.hydra.code === 'string') {
