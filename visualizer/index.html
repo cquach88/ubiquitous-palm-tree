@@ -353,6 +353,7 @@ body.visitor #vDock > * { pointer-events: auto; }
       <button id="lookBtn" type="button">Look: Trace</button>
       <button id="analogBtn" type="button">Analog TV: On</button>
       <button id="bendBtn" type="button" title="Circuit-bent camera glitches, switched by the music (B)">Bend: On</button>
+      <button id="irBtn" type="button" title="An old CCD camera seeing infrared: Auto (for stretches of the song), Off, NightShot green or Full spectrum (V)">IR camera: Auto</button>
       <button id="pulseBtn" type="button" title="What launches the rings: detected kick drums, or the tempo tracker's beat grid (K)">Pulse: Kick drum</button>
       <button id="qualBtn" type="button">Quality: Auto</button>
       <button id="fullBtn" type="button">Full screen</button>
@@ -1485,9 +1486,36 @@ vec3 present(vec2 uv) {
   vec3 o = (c + (n + s + e + w) * wgt) / (1.0 + 4.0 * wgt);
   return clamp(o, 0.0, 1.0);
 }
+// Infrared camera (uIR: amount, look 0 = NightShot green .. 1 = full spectrum, flash, time):
+// an old CCD camera with its infrared-blocking filter swung out of the way, as Sony's NightShot
+// did (and as a magnet can force it to in daylight). Plants and warm light glow white, blue sky
+// and water go dark, highlights bloom and look waxy, and bright lights leak the CCD's vertical
+// smear: streaks up and down the whole column.
+uniform vec4 uIR;
+float irOf(vec3 c) { return max(0.0, dot(c, vec3(0.62, 0.8, -0.32))); }
+vec3 irLook(vec3 c, vec2 uv) {
+  float ir = irOf(c);
+  vec2 px = 1.0 / uDst;
+  float bl = 0.0;                                   // bloom: highlights glow out softly
+  for (int i = 0; i < 6; i++) {
+    float a = float(i) * 1.0472;
+    bl += max(0.0, irOf(texture2D(uImg, uv + vec2(cos(a), sin(a)) * px * 9.0).rgb) - 0.8);
+  }
+  float sm = 0.0;                                   // CCD smear: the whole column picks up its brightest lights
+  for (int i = 0; i < 14; i++) sm += max(0.0, irOf(texture2D(uImg, vec2(uv.x, (float(i) + 0.5) / 14.0)).rgb) - 1.06);   // only the brightest lights
+  float e = 1.0 - exp(-(pow(ir, 1.3) * (1.15 + 1.2 * uIR.z) + bl * 0.25));   // overexposed, with a soft shoulder
+  e += (rHash(floor(gl_FragCoord.xy * 0.5) + floor(uIR.w * 24.0)) - 0.5) * 0.07;   // sensor grain
+  vec3 ns = vec3(0.42, 1.0, 0.5) * e + vec3(0.0, 0.03, 0.06) * (1.0 - e);         // NightShot green
+  vec3 fs = vec3(1.0, 0.62, 0.92) * e + vec3(0.06, 0.0, 0.1) * (1.0 - e) + c * 0.18;   // full spectrum: pinkish
+  vec3 o = mix(ns, fs, uIR.y);
+  o += vec3(0.85, 0.9, 1.0) * min(0.8, sm * 1.5) * (0.5 + 0.6 * uIR.z);
+  o *= 0.6 + 0.4 * smoothstep(0.95, 0.25, length((uv - 0.5) * vec2(1.0, 0.9)));   // the small lens darkens the corners
+  return mix(c, clamp(o, 0.0, 1.0), uIR.x);
+}
 void main() {
   vec2 uv = gl_FragCoord.xy / uDst;
   vec3 c = present(uv);
+  if (uIR.x > 0.01) c = irLook(c, uv);
   if (uRevOn > 0.5) c = reveal(c, uv);
   gl_FragColor = vec4(c, 1.0);
 }
@@ -1883,7 +1911,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '58';                                    // shown in Info, to check which version is running
+  var BUILD = '59';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -1994,6 +2022,27 @@ function mirrorseaBoot() {
     B.u[2] = Math.max(B.u[2], B.tear * 0.7);
     B.u[5] = Math.max(B.u[5], B.tear * 0.35);
   }
+  // Infrared camera mode: Off, Auto (the filter swings out for stretches of the song), NightShot, Full spectrum
+  var IR_MODES = ['auto', 'off', 'nightshot', 'full'], IR_LABEL = { auto: 'IR camera: Auto', off: 'IR camera: Off', nightshot: 'IR camera: NightShot', full: 'IR camera: Full spectrum' };
+  var IRC = { mode: 'auto', amt: 0, look: 0, lookT: 0, flash: 0, on: false, wait: 18, left: 0 };
+  try { var irm = LS.getItem('mirrorsea.ir'); if (IR_MODES.indexOf(irm) >= 0) IRC.mode = irm; } catch (e) {}
+  function irStep(dt, kick, allowed) {
+    var C = IRC, want = false;
+    if (C.mode === 'nightshot' || C.mode === 'full') { want = true; C.lookT = C.mode === 'full' ? 1 : 0; }
+    else if (C.mode === 'auto' && allowed) {
+      // now and then, on a kick, the filter swings out for 8 to 16 seconds, then back
+      if (C.on) { C.left -= dt; if (C.left <= 0) { C.on = false; C.wait = 20 + Math.random() * 25; C.flash = 1; } }
+      else { C.wait -= dt; if (C.wait <= 0 && kick) { C.on = true; C.left = 8 + Math.random() * 8; C.lookT = Math.random() < 0.65 ? 0 : 1; C.flash = 1; } }
+      want = C.on;
+    } else C.on = false;
+    if (calm) want = false;
+    // the filter is a little flap: it flips fast, and the exposure flares as it does
+    var was = C.amt;
+    C.amt += ((want ? 1 : 0) - C.amt) * Math.min(1, dt * 9);
+    if ((was < 0.05) !== (C.amt < 0.05) && !calm) C.flash = 1;
+    C.look += (C.lookT - C.look) * Math.min(1, dt * 6);
+    C.flash = Math.max(C.flash * Math.exp(-dt * 4), kick ? 0.45 : 0);
+  }
   var analogOn = true;
   try { if (LS.getItem('mirrorsea.analog') === 'off') analogOn = false; } catch (e) {}
   function analogLines(h) { return Math.max(120, Math.min(480, Math.round(h / 2.2))); }
@@ -2011,7 +2060,7 @@ function mirrorseaBoot() {
     gl.bindAttribLocation(post, loc, 'p');
     gl.linkProgram(post);
     if (!gl.getProgramParameter(post, gl.LINK_STATUS)) throw new Error('post link failed');
-    ['uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+    ['uIR', 'uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
     gl.useProgram(post); gl.uniform1i(PU.uWaveR, 1); gl.useProgram(prog);
     fbo = gl.createFramebuffer(); fboTex = gl.createTexture();
     useFbo = true;
@@ -3270,7 +3319,9 @@ function mirrorseaBoot() {
     // which event launches a ring: a detected kick drum (default), or the tempo tracker's beat
     var ringHit = pulseMode === 'tempo' ? beatHit : kickD.hit;
     // the website keeps the intro clean: the bends start at the drop
-    bendStep(dt, ringHit, snareD.hit, !VISIT || (V.el && V.el.currentTime > V.song.drop));
+    var afterDrop = !VISIT || (V.el && V.el.currentTime > V.song.drop);
+    bendStep(dt, ringHit, snareD.hit, afterDrop);
+    irStep(dt, ringHit, afterDrop);
     if (ringHit) {
       var kt = pulseMode === 'tempo' ? now / 1000 : (kickD.hitAt || now / 1000), late = Math.max(0, Math.min(0.2, now / 1000 - kt));
       if (kt - ringLastKick > 0.15 && kt - ringLastKick < 2.5) {
@@ -3437,6 +3488,7 @@ function mirrorseaBoot() {
       gl.uniform1f(PU.uAnaKick, calm ? 0 : beatEnv);
       gl.uniform1f(PU.uAnaLines, analogLines(canvas.height));
       gl.uniform1f(PU.uAnaFlip, 0);
+      gl.uniform4f(PU.uIR, IRC.amt, IRC.look, IRC.flash, time);
       gl.uniform4f(PU.uBendA, BND.amt, time, BND.kick, 0);
       gl.uniform4f(PU.uBendB, BND.u[0], BND.u[1], BND.u[2], BND.u[3]);
       gl.uniform4f(PU.uBendC, BND.u[4], BND.u[5], BND.bit, BND.order);
@@ -3960,6 +4012,11 @@ function mirrorseaBoot() {
     if (scopeShow === 'off') { scopeShow = 'overlay'; try { LS.setItem('mirrorsea.scope', scopeShow); } catch (e) {} }
     showScope();
   }
+  function showIR() { $('irBtn').textContent = IR_LABEL[IRC.mode]; $('irBtn').classList.toggle('on', IRC.mode !== 'off'); }
+  function setIR(m) { if (IR_MODES.indexOf(m) < 0) return; IRC.mode = m; try { LS.setItem('mirrorsea.ir', m); } catch (e) {} showIR(); }
+  function cycleIR() { setIR(IR_MODES[(IR_MODES.indexOf(IRC.mode) + 1) % IR_MODES.length]); }
+  showIR();
+  $('irBtn').addEventListener('click', cycleIR);
   function showBend() { $('bendBtn').textContent = 'Bend: ' + (BND.on ? 'On' : 'Off'); $('bendBtn').classList.toggle('on', BND.on); }
   function setBend(on) { BND.on = on; try { LS.setItem('mirrorsea.bend', on ? 'on' : 'off'); } catch (e) {} showBend(); }
   showBend();
@@ -4026,6 +4083,7 @@ function mirrorseaBoot() {
     if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey) { setHideUi(!hideUi); return; }   // works even right after clicking a button
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
     if (e.key === 'b' || e.key === 'B') setBend(!BND.on);
+    else if (e.key === 'v' || e.key === 'V') cycleIR();
     else if (e.key === 'n' || e.key === 'N' || e.key === 'ArrowRight') setScene(sceneIx + 1, false);
     else if (e.key === 'ArrowLeft') setScene(sceneIx - 1, false);
     else if (e.key === 'f' || e.key === 'F') toggleFull();
@@ -4110,7 +4168,7 @@ function mirrorseaBoot() {
   }
   function captureLook() {
     return { v: 1, sceneName: SCENES[sceneIx].name, autoScenes: autoChk.checked, logo: logoMode, scope: scopeShow, look: scopeLook,
-             analog: analogOn, bend: BND.on, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
+             analog: analogOn, bend: BND.on, ir: IRC.mode, pulse: pulseMode, sens: sens, ridges: ridgeOn, shapes: shapesOn,
              hydra: hydraOn ? { code: $('hydraCode').value, where: hydraWhere, paint: hydraFacet ? 'strobe' : 'wrap' } : null };
   }
   function applyLook(st) {
@@ -4125,6 +4183,7 @@ function mirrorseaBoot() {
     if (typeof st.look === 'number' && st.look >= 0 && st.look < SCOPE_LOOKS.length) scopeLook = st.look;
     if (typeof st.analog === 'boolean') analogOn = st.analog;
     if (typeof st.bend === 'boolean') setBend(st.bend);
+    if (typeof st.ir === 'string') setIR(st.ir);
     try {
       LS.setItem('mirrorsea.scope', scopeShow); LS.setItem('mirrorsea.scopeLook', String(scopeLook));
       LS.setItem('mirrorsea.analog', analogOn ? 'on' : 'off');
@@ -4220,7 +4279,7 @@ function mirrorseaBoot() {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 
-  window.__viz = { bend: BND, setScene: setScene, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
+  window.__viz = { ir: IRC, bend: BND, setScene: setScene, freeze: function (v) { frozen = v; }, jump: function (z) { camZ = z; vel = 0; }, count: SCENES.length, spec: function () { return Array.from(specTex); },
     levels: function () { return { b0: band4[0], b1: band4[1], b2: band4[2], b3: band4[3], bass: bass, mid: mid, treb: treb, energy: energy, kick: beatEnv, snare: snareD.env, hat: hatD.env, spec: Array.prototype.slice.call(specTex, 0, 64) }; },
     kicks: function () { return kickLog.slice(); }, kickCount: function () { return kickD.count; },
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
