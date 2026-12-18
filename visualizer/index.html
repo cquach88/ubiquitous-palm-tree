@@ -334,7 +334,7 @@ body.visitor #vDock > * { pointer-events: auto; }
       <label class="filebtn" id="fileLabel">Load a song
         <input id="fileInput" type="file" accept="audio/*">
       </label>
-      <button id="demoBtn" type="button">Demo track</button>
+      <button id="demoBtn" type="button">Demo: Lost</button>
     </div>
     <div class="transport" id="transport" hidden>
       <button id="playBtn" type="button" aria-label="Pause">Pause</button>
@@ -1912,7 +1912,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '60';                                    // shown in Info, to check which version is running
+  var BUILD = '61';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2476,7 +2476,7 @@ function mirrorseaBoot() {
      analyser is a silent tap. Sources you should hear (demo, a loaded song) are also
      routed to the speakers; captured sources (mic, computer audio) are not, so there
      is no echo or feedback. */
-  var ctx = null, analyser = null, audioEl = null, elSrc = null, objUrl = null, demo = null, mode = 'idle';
+  var ctx = null, analyser = null, audioEl = null, elSrc = null, objUrl = null, mode = 'idle';
   var stream = null, streamSrc = null, streamGain = null;
   var fdb = new Float32Array(1024), td = new Uint8Array(2048), spec = new Float32Array(64);
   var bandDb = new Float32Array(64), prevDb = new Float32Array(64), lo = new Float32Array(64), hi = new Float32Array(64);
@@ -2720,7 +2720,7 @@ function mirrorseaBoot() {
   }
   function live() {
     if (!ctx || ctx.state !== 'running') return false;
-    if (mode === 'demo' || mode === 'mic' || mode === 'tab') return true;
+    if (mode === 'mic' || mode === 'tab') return true;
     return mode === 'file' && audioEl && !audioEl.paused;
   }
   function refreshButtons() {
@@ -2728,87 +2728,36 @@ function mirrorseaBoot() {
     $('micBtn').textContent = mode === 'mic' ? 'Stop listening' : 'Listen with mic';
     $('tabBtn').classList.toggle('on', mode === 'tab');
     $('tabBtn').textContent = mode === 'tab' ? 'Stop capture' : 'Capture computer audio';
-    $('demoBtn').classList.toggle('on', mode === 'demo');
-    $('demoBtn').textContent = mode === 'demo' ? 'Stop demo' : 'Demo track';
+    $('demoBtn').classList.toggle('on', isLost());
+    $('demoBtn').textContent = isLost() ? 'Stop Lost' : 'Demo: Lost';
     $('transport').hidden = mode !== 'file';
     $('micBtn').classList.toggle('primary', mode === 'idle');
   }
 
-  // Demo track: a short original loop, synthesized on the fly.
-  var BPM = 116, S16 = 60 / BPM / 4;
-  var CHORDS = [[57, 60, 64, 67], [53, 57, 60, 64], [50, 53, 57, 60], [52, 55, 59, 62]];
-  var ROOTS = [33, 29, 26, 28];
-  function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
-  function env(g, t, peak, dur) {
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(peak, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  }
-  function tone(type, f, t, dur, peak, cutoff, dest) {
-    var o = ctx.createOscillator(), g = ctx.createGain(), lp = ctx.createBiquadFilter();
-    o.type = type; o.frequency.setValueAtTime(f, t);
-    lp.type = 'lowpass'; lp.frequency.setValueAtTime(cutoff, t);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(80, cutoff * 0.3), t + dur);
-    env(g, t, peak, dur);
-    o.connect(lp); lp.connect(g); g.connect(dest);
-    o.start(t); o.stop(t + dur + 0.05);
-    return o;
-  }
-  function hit(t, type, f, q, peak, dur) {
-    var s = ctx.createBufferSource(), flt = ctx.createBiquadFilter(), g = ctx.createGain();
-    s.buffer = demo.noise; flt.type = type; flt.frequency.value = f; flt.Q.value = q;
-    env(g, t, peak, dur);
-    s.connect(flt); flt.connect(g); g.connect(demo.out);
-    s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
-  }
-  function schedule(st, t) {
-    var barAbs = Math.floor(st / 16), bar = barAbs % 4, s = st % 16, ch = CHORDS[bar];
-    var phase = barAbs % 16, drums = barAbs >= 2 && phase < 14, full = barAbs >= 4;
-    if (drums && s % 4 === 0) {
-      var o = tone('sine', 150, t, 0.32, 0.95, 2000, demo.out);
-      o.frequency.exponentialRampToValueAtTime(44, t + 0.12);
-    }
-    if (full && phase < 15) {
-      if (s % 4 === 2) hit(t, 'highpass', 7000, 0.7, 0.22, 0.07);
-      else if (s % 2 === 1) hit(t, 'highpass', 9000, 0.7, 0.07, 0.03);
-      if (s === 4 || s === 12) hit(t, 'bandpass', 1600, 0.9, 0.5, 0.14);
-    }
-    if (drums && [0, 3, 6, 10, 11, 14].indexOf(s) >= 0) {
-      tone('sawtooth', mtof(ROOTS[bar] + (s === 11 ? 12 : 0)), t, S16 * 1.6, 0.34, 520, demo.out);
-    }
-    var note = ch[(s * 3) % 4] + (s % 8 >= 4 ? 12 : 0) + 12;
-    tone('square', mtof(note), t, 0.2, 0.07, 2600, demo.send);
-    if (s === 0) {
-      for (var i = 0; i < ch.length; i++) {
-        var p = ctx.createOscillator(), g = ctx.createGain(), lp = ctx.createBiquadFilter();
-        p.type = 'sawtooth'; p.frequency.value = mtof(ch[i]) * (1 + (i - 1.5) * 0.002);
-        lp.type = 'lowpass'; lp.frequency.value = 900;
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.linearRampToValueAtTime(0.045, t + S16 * 6);
-        g.gain.linearRampToValueAtTime(0.0001, t + S16 * 16.5);
-        p.connect(lp); lp.connect(g); g.connect(demo.out);
-        p.start(t); p.stop(t + S16 * 17);
-      }
-    }
-  }
+  // Demo track: Lost by ch4rl33, with its kick map (every kick, found ahead of time)
+  var LOST = { src: 'media/lost.mp3', kicks: 'media/lost.kicks.json' };
+  function isLost() { return mode === 'file' && audioEl && /media\/lost\.mp3$/.test(audioEl.src); }
   function startDemo() {
     if (!ensureCtx()) { setStatus('This browser has no Web Audio support.'); return; }
     stopAudio();
-    var out = ctx.createGain(), comp = ctx.createDynamicsCompressor(), send = ctx.createGain();
-    var dl = ctx.createDelay(1.0), fb = ctx.createGain();
-    out.gain.value = 0.75; dl.delayTime.value = S16 * 3; fb.gain.value = 0.36;
-    send.connect(out); send.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(out);
-    out.connect(comp); comp.connect(analyser); comp.connect(ctx.destination);
-    var nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = nb.getChannelData(0);
-    for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    demo = { out: out, comp: comp, send: send, noise: nb, next: ctx.currentTime + 0.08, step: 0 };
-    demo.timer = setInterval(function () {
-      if (!demo) return;
-      while (demo.next < ctx.currentTime + 0.3) { schedule(demo.step, demo.next); demo.next += S16; demo.step++; }
-    }, 50);
-    mode = 'demo';
+    ensureEl();
+    if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; }
+    audioEl.src = LOST.src;
+    kickMap = null; kickJob++;
+    var src = audioEl.src, job = kickJob;
+    if (window.fetch) fetch(LOST.kicks).then(function (r) { return r.ok ? r.json() : null; }).then(function (k) {
+      if (k && k.length && job === kickJob && audioEl.src === src) { kickMap = k; kickMapSrc = src; kickPrevT = -1; }
+    }).catch(function () {});
+    mode = 'file';
+    resetLevels();
     refreshButtons();
-    setStatus('Demo track playing: a built-in loop generated in your browser.');
+    setStatus('Loading Lost\u2026');
+    audioEl.play().then(function () {
+      setStatus('Playing Lost by ch4rl33');
+      requestWake();
+    }).catch(function () {
+      setStatus('Lost is loaded. Press Play to start.');
+    });
   }
   function stopStream() {
     if (streamSrc) { try { streamSrc.disconnect(); } catch (e) {} streamSrc = null; }
@@ -2816,12 +2765,6 @@ function mirrorseaBoot() {
     if (stream) { stream.getTracks().forEach(function (t) { t.onended = null; t.stop(); }); stream = null; }
   }
   function stopAudio() {
-    if (demo) {
-      clearInterval(demo.timer);
-      try { demo.out.gain.setTargetAtTime(0, ctx.currentTime, 0.03); } catch (e) {}
-      var c = demo.comp; setTimeout(function () { try { c.disconnect(); } catch (e) {} }, 400);
-      demo = null;
-    }
     if (audioEl) audioEl.pause();
     stopStream();
     mode = 'idle';
@@ -2897,30 +2840,32 @@ function mirrorseaBoot() {
     });
   }
 
+  function ensureEl() {                              // the one audio element that plays song files
+    if (audioEl) return;
+    audioEl = new Audio();
+    audioEl.loop = true;
+    elSrc = ctx.createMediaElementSource(audioEl);
+    elSrc.connect(analyser);
+    elSrc.connect(ctx.destination);
+    audioEl.addEventListener('error', function () {
+      setStatus('That file would not play. Try an MP3, M4A or WAV file.');
+      mode = 'idle'; refreshButtons();
+    });
+    // the play button always shows what pressing it will do
+    var syncPlay = function () {
+      var playing = !audioEl.paused;
+      $('playBtn').textContent = playing ? 'Pause' : 'Play';
+      $('playBtn').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    };
+    audioEl.addEventListener('play', syncPlay);
+    audioEl.addEventListener('pause', syncPlay);
+    audioEl.addEventListener('loadedmetadata', function () { updateTransport(true); });
+  }
   function loadFile(f) {
     if (!f) return;
     if (!ensureCtx()) { setStatus('This browser has no Web Audio support.'); return; }
     stopAudio();
-    if (!audioEl) {
-      audioEl = new Audio();
-      audioEl.loop = true;
-      elSrc = ctx.createMediaElementSource(audioEl);
-      elSrc.connect(analyser);
-      elSrc.connect(ctx.destination);
-      audioEl.addEventListener('error', function () {
-        setStatus('That file would not play. Try an MP3, M4A or WAV file.');
-        mode = 'idle'; refreshButtons();
-      });
-      // the play button always shows what pressing it will do
-      var syncPlay = function () {
-        var playing = !audioEl.paused;
-        $('playBtn').textContent = playing ? 'Pause' : 'Play';
-        $('playBtn').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-      };
-      audioEl.addEventListener('play', syncPlay);
-      audioEl.addEventListener('pause', syncPlay);
-      audioEl.addEventListener('loadedmetadata', function () { updateTransport(true); });
-    }
+    ensureEl();
     if (objUrl) URL.revokeObjectURL(objUrl);
     objUrl = URL.createObjectURL(f);
     audioEl.src = objUrl;
@@ -3852,7 +3797,7 @@ function mirrorseaBoot() {
     if (mode === 'tab') { stopAudio(); setStatus('Stopped capturing.'); } else startCapture();
   });
   $('demoBtn').addEventListener('click', function () {
-    if (mode === 'demo') { stopAudio(); setStatus('Demo stopped.'); } else startDemo();
+    if (isLost()) { stopAudio(); setStatus('Lost stopped.'); } else startDemo();
   });
   $('fileLabel').addEventListener('click', function () { ensureCtx(); });
   $('fileInput').addEventListener('change', function () { loadFile(this.files && this.files[0]); this.value = ''; });
