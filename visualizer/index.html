@@ -2081,7 +2081,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '71';                                    // shown in Info, to check which version is running
+  var BUILD = '72';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -3768,8 +3768,9 @@ function mirrorseaBoot() {
     var target = P[40] * motion * speedK * (0.8 + 1.3 * camEnergy);
     vel += (target - vel) * Math.min(1, dt * 1.2);
     camZ += vel * dt;
-    if (VISIT && !SH.on) {
-      revealStep(now / 1000);
+    var revOn = SH.on ? SH.rev : VISIT;
+    if (revOn) {
+      if (!SH.on) revealStep(now / 1000);
       if (!useFbo) canvas.style.opacity = String(Math.min(1, REV[0] * 2));
       if (REV[0] <= 0 && REV[2] <= 0.001 && REV[4] <= 0) {   // nothing to see yet: draw no landscape
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -4000,9 +4001,9 @@ function mirrorseaBoot() {
       gl.uniform4f(PU.uBendA, BND.amt, SH.on && SH.bendT >= 0 ? SH.bendT : time, BND.kick, 0);
       gl.uniform4f(PU.uBendB, BND.u[0], BND.u[1], BND.u[2], BND.u[3]);
       gl.uniform4f(PU.uBendC, BND.u[4], BND.u[5], BND.bit, BND.order);
-      gl.uniform1f(PU.uRevOn, VISIT && !SH.on ? 1 : 0);
+      gl.uniform1f(PU.uRevOn, revOn ? 1 : 0);
       showUniforms();
-      if (VISIT && !SH.on) {
+      if (revOn) {
         gl.uniform4f(PU.uRevA, REV[0], REV[1], REV[2], REV[3]);
         gl.uniform4f(PU.uRevB, REV[4], time, (histRow + 0.5) / 64, Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08))));
       }
@@ -4810,7 +4811,7 @@ function mirrorseaBoot() {
      visualizer as it normally is, played like an instrument: the show changes the scene, the
      logo (Orb C, Glass C or Pixel sky), the floating objects, the scope looks, the Hydra
      presets and every effect knob, section by section, and adds a few picture stages for
-     the song's own cues (fades to black, defocus, a frosted and an underwater tint, snow, a
+     the song's own cues (the website's opening, fades to black, defocus, a frosted and an underwater tint, snow, a
      freeze, repeated frames, a flash). The dark voice of the song (the distorted bass)
      drives the damage: bend, mixer, trails, afterimage. The light voice (the bells) gets
      the clean looks.
@@ -4821,7 +4822,7 @@ function mirrorseaBoot() {
      where it was. */
   var SH = { on: false, want: true, data: null, loading: false, snap: null,
              ctLast: -1, ctAt: 0, tPrev: -1, t: 0, sec: -1, hold: false, slot: -1, offHit: false,
-             sceneCur: -1, blendT: 5, bars: false, hydKey: null, bendT: -1 };
+             sceneCur: -1, blendT: 5, bars: false, hydKey: null, bendT: -1, rev: false };
   try { if (LS.getItem('mirrorsea.lostShow') === 'off') SH.want = false; } catch (e) {}
   var PALE = [0.8, 0.86, 0.95], DEEP = [0.2, 0.42, 1.0];
   // scenes: 0 Chrome Lagoon, 1 Golden Hour City, 2 Violet Mesa, 3 Mercury Dawn, 4 Neon Skyline,
@@ -4876,7 +4877,6 @@ function mirrorseaBoot() {
                 scope: scopeShow, look: scopeLook, shapes: shapesOn, ridges: ridgeOn };
     SH.tPrev = -1; SH.sec = -1; SH.sceneCur = -1; SH.hydKey = hydraOn ? 'user' : '';
     canvas.style.opacity = '1';
-    if (VISIT) $('vDot').classList.add('off');       // the play button's dot gives way to the show
     loadHydra(function () {});
     $('knobs').classList.add('showing'); $('vDock').classList.add('showing');
     showButtons();
@@ -4917,6 +4917,25 @@ function mirrorseaBoot() {
   showButtons();
   window.__lostShow = SH;                           // for testing
   if (VISIT) V.show = SH;
+  // The opening is the website's original one, in the app as well: black, the white line of the
+  // song's own sound, a window that opens out from it, and colour when the beat drops.
+  function showReveal(on, t, nowS) {
+    var was = SH.rev; SH.rev = on;
+    if (!on) { if (was && !useFbo) canvas.style.opacity = '1'; return; }
+    if (VISIT) { revealStep(nowS); return; }          // the website times the line to its play button
+    var S = V.song;
+    var prog = Math.max(0, Math.min(1, (t - 2.5) / (S.drop - 2.5)));
+    var open = 0.3 * Math.pow(prog, 1.3) + (0.1 * beatEnv + 0.03 * energy) * prog;
+    var color = 0.1 + 0.35 * prog, line = 1, flash = 0;
+    if (t >= S.drop) {                                // the drop: the window bursts open
+      var d = t - S.drop, e = 1 - Math.pow(1 - Math.min(1, d / 1.1), 3);
+      open = 0.3 + (1.8 - 0.3) * e;
+      flash = 0.85 * Math.exp(-d * 2.4);
+      color = Math.min(1, 0.5 + d * 1.6);
+      line = Math.exp(-d * 1.3);
+    }
+    REV[0] = open; REV[1] = 1 - Math.pow(1 - Math.max(0, Math.min(1, t / 1.8)), 3); REV[2] = line; REV[3] = color; REV[4] = flash;
+  }
   function showStep(dt, now) {
     var act = SH.want && isLost() && (!VISIT || V.started);
     if (act && !SH.data) { showLoad(); act = false; }
@@ -4934,93 +4953,97 @@ function mirrorseaBoot() {
     var g = fe('growl', t), ai = fe('air', t);        // the bass growl and the air (hats, risers), 0 to 1
     // ---- the plan for this moment ----
     var scene = 6, cut = 0, logo = 'glass3d', shapes = true, ridges = true, scope = 'off', look = 0, hyd = null;
-    var analog = 0.6, bend = 0, btype = 6, ir = 0, irc = 0, mix = 0, dirt = 0.5, loop = 0.3, trails = 0, stut = 0.35, hue = 0.5;
-    var after = 0, linger = 0.45, speed = 1;
+    // Analog TV stays at full the whole way; every section carries some glitch, rainbow trails and afterimage
+    var analog = 1, bend = 0, btype = 6, ir = 0, irc = 0, mix = 0.12, dirt = 0.4, loop = 0.3, trails = 0.14, stut = 0.35, hue = 0.45;
+    var after = 0.22, linger = 0.45, speed = 1;
     var blur = 0, desat = 0, tint = PALE, bright = 1, chroma = 0, snow = 0, pix = 0, tunnel = 0, flash = 0, scan = 0, vshift = 0, mfade = 1;
-    var repeat = 0, hold = false, bars = false, sec;
+    var repeat = 0, hold = false, bars = false, sec, rev = false;
     s.bendT = -1;
-    if (t < bar(17)) {                                // 1 Fog: Prism Void comes out of black and out of focus; the C rises
-      sec = 1; scene = 6; shapes = false;
-      logo = t < 11 ? 'off' : 'glass3d';
-      analog = 0.85; mfade = sm(0, 6, t); blur = 0.8 * (1 - sm(4, 26, t)); speed = 0.45 + 0.4 * sm(8, 30, t);
-      mix = 0.14; dirt = 0.25; snow = 0.05; vshift = 0.006 * Math.sin(t * 0.4);
-      if (t > bar(13)) { scope = 'overlay'; look = 3; }
-      if (t > 32.08) { snow = 0.75; vshift = 0.35 * ((t - 32.08) / 0.18); }   // the pickup: sync lost for a moment
+    if (t < bar(17)) {                                // 1 Fog: the original opening. Black, the white line of the song's own sound,
+      sec = 1; scene = 5; rev = true;                 //   a window that opens from it, and colour when the beat drops
+      mix = 0.1; dirt = 0.25; trails = 0; after = 0; speed = 0.6 + 0.4 * sm(8, 30, t);
     } else if (t < bar(25)) {                         // 2 First steps: Emerald Midnight, the objects, Pulse grid
-      sec = 2; scene = 5; hyd = [8, 'objects']; analog = 0.5;
-      if (t >= bar(21)) { bright = 0.85; scope = 'overlay'; look = 0; }
+      sec = 2; scene = 5; hyd = [8, 'objects']; rev = t < V.song.drop + 4;
+      bend = 0.1; btype = 2; mix = 0.14; trails = 0.14; after = 0.22;
+      if (t >= bar(21)) { bright = 0.85; scope = 'overlay'; look = 0; bend = 0.16; }
       if (t > 47.27) { bright = 0.55; speed = 0.2; }  // the kick stops: everything hangs
     } else if (t < bar(40)) {                         // 3 Descent: Neon Skyline, the bass starts the damage
       sec = 3; scene = 4; logo = 'orb'; hyd = [8, 'objects'];
-      analog = 0.85; bend = 0.1 + 0.4 * g; btype = 2; mix = 0.14 + 0.2 * g; dirt = 0.45; speed = 1.25; tunnel = 0.35;
-      if (t >= bar(31)) { scope = 'overlay'; look = 6; after = 0.25; }   // the bells come in
+      bend = 0.18 + 0.45 * g; btype = 2; mix = 0.2 + 0.25 * g; dirt = 0.5; speed = 1.25; tunnel = 0.35;
+      trails = 0.16; hue = 0.45; after = 0.28;
+      if (t >= bar(31)) { scope = 'overlay'; look = 6; after = 0.35; trails = 0.2; hue = 0.55; }   // the bells come in
     } else if (t < bar(45)) {                         // 4 Clearing
       sec = 4;
       if (t < 80.3) {                                 // the stutter roll: frames repeat, the hold slips
-        scene = 4; logo = 'orb'; hyd = [8, 'objects']; repeat = 0.125; bend = 0.5; btype = 5; mix = 0.3; analog = 0.85;
+        scene = 4; logo = 'orb'; hyd = [8, 'objects']; repeat = 0.125; bend = 0.55; btype = 5; mix = 0.35; dirt = 0.7;
         vshift = (hsh(Math.floor((t - bar(40)) / 0.125)) - 0.5) * 0.12;
-      } else {                                        // Mercury Dawn: clean and wide, the emblem in the sky
-        scene = 3; cut = 1.6; logo = 'pixel-sky'; hyd = [6, 'objects']; analog = 0.25; scope = 'overlay'; look = 0; speed = 0.8;
+      } else {                                        // Mercury Dawn: wide, the emblem in the sky
+        scene = 3; cut = 1.6; logo = 'pixel-sky'; hyd = [6, 'objects']; scope = 'overlay'; look = 0; speed = 0.8;
+        mix = 0.12; trails = 0.2; hue = 0.65; after = 0.25; bend = 0.08; btype = 3;
       }
-    } else if (t < bar(49) - 0.06) {                  // 5 First steps again, a little damage left on it
-      sec = 5; scene = 5; hyd = [8, 'objects']; analog = 0.55; chroma = 0.0025; after = 0.25; scope = 'overlay'; look = 7;
+    } else if (t < bar(49) - 0.06) {                  // 5 First steps again, damage left on it
+      sec = 5; scene = 5; hyd = [8, 'objects']; chroma = 0.003; scope = 'overlay'; look = 7;
+      bend = 0.18; btype = 2; mix = 0.16; trails = 0.18; hue = 0.5; after = 0.32;
       if (t > 95.3 && t < 95.8) hold = true;          // freeze on the near silence...
       else if (t >= 95.8) mfade = 0;                  // ...then black, until the pickup
     } else if (t < bar(61)) {                         // 6 Deeper: Prism Void, the heaviest damage, infrared at its peak
       sec = 6; scene = 6; logo = 'orb';
       var pk = t >= bar(53) && t < bar(57);
       hyd = pk ? [5, 'screen'] : [7, 'objects'];
-      analog = 0.9; bend = 0.3 + 0.5 * g; btype = 4; mix = 0.3 + 0.3 * g; dirt = 0.6; loop = 0.5;
-      trails = pk ? 0.7 : 0.4; stut = 0.45; hue = 0.2; after = pk ? 0.45 : 0.3; linger = 0.5;
+      bend = 0.35 + 0.5 * g; btype = 4; mix = 0.32 + 0.3 * g; dirt = 0.65; loop = 0.5;
+      trails = pk ? 0.7 : 0.45; stut = 0.45; hue = 0.35; after = pk ? 0.5 : 0.35; linger = 0.5;
       ir = pk ? 0.85 : 0; irc = 0; tunnel = 0.6; speed = 1.5;
-      if (t >= bar(57)) { scope = 'overlay'; look = 5; }
+      if (t >= bar(57)) { scope = 'overlay'; look = 5; btype = 1; }
     } else if (t < bar(65)) {                         // 7 Losing the signal: the test pattern, then snow
       sec = 7; scene = 6; bars = true; logo = 'orb';
       var kl = sm(bar(61), bar(65) + 0.1, t);
-      analog = 0.9; mix = 0.25 + 0.55 * kl; dirt = 0.4 + 0.6 * kl; bend = 0.3 * kl; btype = 0; pix = 1 + 9 * kl * kl;
-      snow = 0.85 * sm(bar(63), bar(65) + 0.1, t); speed = 0.5;
+      mix = 0.3 + 0.55 * kl; dirt = 0.5 + 0.5 * kl; bend = 0.15 + 0.3 * kl; btype = 0; pix = 1 + 9 * kl * kl;
+      snow = 0.85 * sm(bar(63), bar(65) + 0.1, t); speed = 0.5; trails = 0.2; hue = 0.5; after = 0.3;
     } else if (t < bar(81)) {                         // 8 Lost: nothing, a heartbeat on the scope, then the world again
       sec = 8; scene = 6;
       if (t < 132) {                                  // black, one unstable scanline
-        logo = 'off'; shapes = false; bright = 0;
+        logo = 'off'; shapes = false; bright = 0; trails = 0; after = 0; mix = 0;
         scan = t < 128.5 ? sm(bar(65), 128.5, t) : 1; snow = t < 128.5 ? 0.9 * (1 - sm(bar(65), 128.5, t)) : 0;
       } else if (t < bar(71)) {                       // the pad returns: the scope alone, pumping
-        logo = 'off'; shapes = false; scope = 'full'; look = 3; analog = 0.7; mfade = sm(132, 135, t); speed = 0.5;
+        logo = 'off'; shapes = false; scope = 'full'; look = 3; mfade = sm(132, 135, t); speed = 0.5;
+        mix = 0.14; dirt = 0.3; trails = 0.2; hue = 0.6; after = 0.35; linger = 0.6;
       } else {                                        // the world comes back; the C rises; the riser lifts it
         var r = sm(bar(77), 160, t);
         logo = 'orb'; shapes = t >= bar(75); scope = 'overlay'; look = r > 0 ? 1 : 3; hyd = t >= bar(77) ? [1, 'screen'] : null;
         if (t >= bar(77)) { scene = 2; cut = 7; }
-        mfade = sm(bar(71), bar(73), t); blur = 0.5 * (1 - sm(bar(71), bar(75), t)); analog = 0.6 + 0.2 * r;
-        speed = 0.6 + 1.6 * r; flash = 0.1 * ai * r; trails = 0.2 * r; hue = 0.3;
+        mfade = sm(bar(71), bar(73), t); blur = 0.5 * (1 - sm(bar(71), bar(75), t));
+        speed = 0.6 + 1.6 * r; flash = 0.1 * ai * r; trails = 0.16 + 0.1 * r; hue = 0.5; after = 0.3;
+        mix = 0.14 + 0.2 * r; dirt = 0.3 + 0.4 * r; bend = 0.25 * r; btype = 2;
         [158.26, 158.76, 159.27].forEach(function (th) { if (t > th) flash += 0.3 * Math.exp(-(t - th) * 10); });
         if (t > 159.76) { mfade = 0.35; speed = 0.2; }   // the held breath before the drop
       }
     } else if (t < bar(96)) {                         // 9 Bittersweet: Violet Mesa, both voices at once
-      sec = 9; shapes = true;
+      sec = 9;
       var dk = t >= bar(89) && t < bar(92);
       scene = dk ? 4 : 2; cut = t >= bar(89) ? 1 : 0; logo = dk ? 'orb' : 'glass3d';
       hyd = dk ? [1, 'screen'] : [8, 'objects'];
-      analog = 0.8; bend = 0.1 + 0.3 * g + (dk ? 0.15 : 0); btype = dk ? 4 : 2; mix = 0.12 + 0.18 * g; dirt = 0.4;
-      trails = dk ? 0.1 : 0.2; hue = 0.25; stut = 0.3; after = 0.3; linger = 0.4; scope = 'overlay'; look = dk ? 5 : 7;
+      bend = 0.16 + 0.36 * g + (dk ? 0.15 : 0); btype = dk ? 4 : 2; mix = 0.18 + 0.22 * g; dirt = 0.5;
+      trails = dk ? 0.14 : 0.24; hue = 0.5; stut = 0.3; after = 0.38; linger = 0.45; scope = 'overlay'; look = dk ? 5 : 7;
       speed = 1.3; tunnel = dk ? 0.5 : 0;
     } else if (t < 192.2) {                           // 10 The muffled bar: frosted glass
-      sec = 10; scene = 2; hyd = [8, 'objects']; blur = 0.6; desat = 0.85; tint = PALE; analog = 0.3; speed = 0.5;
+      sec = 10; scene = 2; hyd = [8, 'objects']; blur = 0.6; desat = 0.85; tint = PALE; speed = 0.5;
     } else if (t < bar(105)) {                        // 11 First steps, hardened: Emerald Midnight in neon edges, damage frozen on
       sec = 11; scene = 5; logo = 'orb'; hyd = t >= bar(104) ? [5, 'screen'] : [4, 'screen'];
-      bend = 0.2; btype = 2; s.bendT = 192.2; analog = 0.6; chroma = 0.002; after = 0.2;
+      bend = 0.28; btype = 2; s.bendT = 192.2; chroma = 0.003; after = 0.32; mix = 0.18; trails = 0.16; hue = 0.5;
       if (t >= bar(102)) { scope = 'overlay'; look = 9; }
     } else if (t < bar(113)) {                        // 12 Underwater: Chrome Lagoon, blurred and blue, warping
-      sec = 12; scene = 0; hyd = [2, 'screen']; shapes = true;
+      sec = 12; scene = 0; hyd = [2, 'screen'];
       blur = 0.45 * (1 - sm(bar(112), bar(113) - 0.15, t)); desat = 0.85 * (1 - 0.5 * sm(bar(112), bar(113), t)); tint = DEEP;
-      analog = 0; speed = 0.35; vshift = 0.008 * Math.sin(t * 0.5); bright = 0.85;
-    } else if (t < bar(121)) {                        // 13 Bells alone: Mercury Dawn, clean; the emblem in the sky, rings on the objects
-      sec = 13; scene = 3; logo = 'pixel-sky'; hyd = [6, 'objects']; analog = 0; scope = 'overlay'; look = 4; speed = 0.7;
-      trails = 0.15; hue = 0.4; stut = 0.1;
+      speed = 0.35; vshift = 0.008 * Math.sin(t * 0.5); bright = 0.85; after = 0.35; linger = 0.75; trails = 0.12; mix = 0.14; dirt = 0.3;
+    } else if (t < bar(121)) {                        // 13 Bells alone: Mercury Dawn; the emblem in the sky, rings on the objects
+      sec = 13; scene = 3; logo = 'pixel-sky'; hyd = [6, 'objects']; scope = 'overlay'; look = 4; speed = 0.7;
+      trails = 0.2; hue = 0.7; stut = 0.1; after = 0.28; mix = 0.1; dirt = 0.25;
     } else if (t < 256.2) {                           // 14 Rising: into Golden Hour City through the kaleidoscope
       sec = 14; scene = 1; cut = 11;
       var rr = sm(bar(121), bar(128), t);
       hyd = t >= bar(123) && t < bar(128) ? [0, 'screen'] : [6, 'objects'];
-      analog = 0.7 * rr; speed = 0.8 + 1.4 * rr; scope = 'overlay'; look = 1; trails = 0.2 * rr; hue = 0.3; snow = 0.1 * ai * rr;
+      speed = 0.8 + 1.4 * rr; scope = 'overlay'; look = 1; trails = 0.16 + 0.08 * rr; hue = 0.5; snow = 0.1 * ai * rr;
+      after = 0.28; mix = 0.12 + 0.2 * rr; dirt = 0.3 + 0.4 * rr; bend = 0.25 * rr; btype = 2;
       mfade = 1 - 0.92 * sm(bar(128), 255.6, t);      // the pull back: nearly bare
     } else if (t < bar(145)) {                        // 15 The way back: everything
       sec = 15;
@@ -5029,18 +5052,19 @@ function mirrorseaBoot() {
       scene = t < bar(137) ? 1 : 0; cut = t >= bar(137) ? 1.5 : 0;
       logo = px ? 'pixel-sky' : 'glass3d';
       hyd = px ? [3, 'screen'] : [8, 'objects'];
-      analog = 0.8; btype = 2; bend = Math.min(0.4, 0.1 + 0.3 * g) * (1 - 0.75 * ko); mix = (0.14 + 0.16 * g) * (1 - ko); dirt = 0.4;
-      trails = 0.2; hue = 0.3; stut = 0.3; after = 0.3 * (1 - ko); linger = 0.4;
+      btype = t < bar(133) ? 2 : 6; bend = Math.min(0.5, 0.16 + 0.34 * g) * (1 - 0.6 * ko); mix = (0.18 + 0.2 * g) * (1 - 0.6 * ko); dirt = 0.5;
+      trails = 0.24; hue = 0.55; stut = 0.3; after = 0.38 - 0.1 * ko; linger = 0.45;
       scope = 'overlay'; look = ko > 0.5 ? 0 : 7; speed = 1.4;
     } else if (t < bar(149)) {                        // 16 Walking out: the first steps again, the bells still ringing
-      sec = 16; scene = 5; hyd = [8, 'objects']; analog = 0.5; scope = 'overlay'; look = 0; trails = 0.12; hue = 0.4;
+      sec = 16; scene = 5; hyd = [8, 'objects']; scope = 'overlay'; look = 0; trails = 0.18; hue = 0.55; after = 0.28; bend = 0.1; btype = 2; mix = 0.14;
     } else {                                          // 17 Afterglow: back to Prism Void; the C sinks; out of focus, then black
       sec = 17; scene = 6; cut = 5; logo = t < 300 ? 'glass3d' : 'off'; shapes = t < 300; hyd = [6, 'objects'];
       var ka = sm(301, 305.3, t);
-      analog = 0.6; speed = 0.45; blur = 0.8 * ka; mix = 0.14; dirt = 0.25; mfade = 1 - sm(303.4, 305.3, t);
+      speed = 0.45; blur = 0.8 * ka; mix = 0.16; dirt = 0.3; mfade = 1 - sm(303.4, 305.3, t); after = 0.32; linger = 0.6; trails = 0.14; hue = 0.5;
       scope = 'overlay'; look = 3;
     }
     s.sec = sec;
+    showReveal(rev, t, now / 1000);
     // ---- work the visualizer's own controls ----
     if (s.sceneCur < 0 || jump) cut = 0;              // a start or a seek cuts straight there
     showScene(scene, cut);
