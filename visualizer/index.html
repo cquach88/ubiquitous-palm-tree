@@ -174,6 +174,7 @@ button[hidden], .filebtn[hidden] { display: none; }
 /* knobs: turn by dragging up or down (or sideways), the mouse wheel, or the arrow keys;
    double-click a knob to set it back to where it started */
 .knobs { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 4px; }
+#knobs { display: grid; grid-template-columns: repeat(6, 1fr); justify-items: center; gap: 8px 4px; }
 .knob { flex: 0 0 64px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
 .kdial { width: 52px; height: 52px; border-radius: 50%; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
 .kdial:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -217,7 +218,7 @@ button[hidden], .filebtn[hidden] { display: none; }
   #moreBtn { display: inline-flex; }
   #moreRow:not(.open) > button:not(#moreBtn):not(#hideBtn) { display: none; }
   .strip:not(.open) .meta .check, .strip:not(.open) #knobs { display: none; }
-  .knob { flex-basis: 25%; max-width: 72px; }
+  #knobs { grid-template-columns: repeat(4, 1fr); }
   .strip { max-height: calc(100% - 96px); overflow-y: auto; }
 }
 /* Hide UI: everything goes away until Show controls, H or Esc brings it back. Moving the
@@ -2024,7 +2025,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '65';                                    // shown in Info, to check which version is running
+  var BUILD = '66';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2166,6 +2167,111 @@ function mirrorseaBoot() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (causUnit === 6 && causTex) gl.bindTexture(gl.TEXTURE_2D, causTex);   // unit 6 is shared with the color streaks
   }
+  /* ---------- Dirty mixer ----------
+     A cheap passive video mixer, as in glitch art: two video signals summed with no sync
+     between them, the second one being the mixer's own output looped back in. The looped
+     picture rolls (no vertical hold) and sits off to one side; its sync pulses show as a
+     black bar rolling through and a dark stripe down the picture; lines near its vertical
+     sync tear sideways and the top of the picture flags; the two color bursts disagree, so
+     colors turn and drop out near the bar; brights add up and blow out; and the loop builds
+     trails, and tunnels when each pass is zoomed. Knobs: Mixer (how much of the loop),
+     Sync (how far out of sync), Loop (zoom in or out each pass). It runs at the render's
+     resolution, before the Analog TV, Bend and IR stages. */
+  var MIX = { amt: 0, dirt: 0.5, loop: 0.3, roll: 0, hue: 0, kick: 0, prog: null, U: {}, tex: [], fb: [], w: 0, h: 0, cur: 0, fresh: true };
+  try {
+    if (!useFbo) throw new Error('no offscreen drawing');
+    MIX.prog = gl.createProgram();
+    gl.attachShader(MIX.prog, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(MIX.prog, compile(gl.FRAGMENT_SHADER, [
+      'precision mediump float;',
+      'uniform sampler2D uA, uF;',                       // A: the scene; F: the mixer's last output (the loop)
+      'uniform vec2 uRes;',
+      'uniform vec4 uMx, uMx2;',                         // mix, sync dirt, loop zoom, time | roll, kick, hue turn, (unused)
+      'float mh(float n) { return fract(sin(n * 12.9898) * 43758.5453); }',
+      'vec3 yiq(vec3 c) { return vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312))); }',
+      'vec3 rgb(vec3 y) { return vec3(y.x + 0.956 * y.y + 0.621 * y.z, y.x - 0.272 * y.y - 0.647 * y.z, y.x - 1.106 * y.y + 1.703 * y.z); }',
+      'void main() {',
+      '  vec2 uv = gl_FragCoord.xy / uRes;',
+      '  float m = uMx.x, d = uMx.y * min(1.0, m * 3.0), t = uMx.w;',
+      '  float line = floor(uv.y * 240.0);',
+      // where the looped picture's vertical sync lands on screen: s = 0 at its bar, rising upward
+      '  float s = fract(uv.y + uMx2.x);',
+      '  float bar = step(s, 0.045 * step(0.01, d));',
+      // the lines just past its sync lose horizontal lock and tear sideways; the top flags
+      '  float tz = exp(-max(0.0, s - 0.045) / 0.05) * (1.0 - bar);',
+      '  float tear = d * (0.06 + 0.08 * uMx2.y) * tz * (0.55 + 0.45 * sin(line * 0.9 + t * 37.0)) + d * 0.022 * exp(-(1.0 - uv.y) / 0.035);',
+      '  tear += d * 0.004 * (mh(line + floor(t * 30.0)) - 0.5);',
+      '  vec3 a = texture2D(uA, vec2(uv.x - tear, uv.y)).rgb;',
+      // the looped picture: zoomed and turned a little by the Loop knob, rolled and shifted by the missing sync
+      '  vec2 c = uv - 0.5;',
+      '  float z = 1.0 - 0.03 * uMx.z, an = 0.012 * uMx.z;',
+      '  c = mat2(cos(an), sin(an), -sin(an), cos(an)) * c * z;',
+      '  vec2 ub = c + 0.5;',
+      '  ub.y += uMx2.x * step(0.01, d);',
+      '  ub.x += 0.035 * d - tear * 0.5;',
+      '  float hx = fract(ub.x);',
+      '  vec3 b = texture2D(uF, fract(ub)).rgb;',
+      '  float stripe = smoothstep(0.0, 0.01, hx) * smoothstep(0.07, 0.06, hx) * step(0.01, d);',   // its horizontal sync, a dark stripe
+      '  b *= 1.0 - 0.75 * max(bar, stripe);',
+      '  vec3 ya = yiq(a), yb = yiq(b);',
+      '  float k = 0.85 * m;',
+      '  float Y = mix(ya.x, yb.x, k) + 0.5 * m * d * max(0.0, min(ya.x, yb.x) - 0.55);',   // where both are bright they add up and blow out
+      '  Y -= 0.12 * d * (bar + stripe * 0.5);',                                    // sync is blacker than black
+      '  float ph = uMx2.z * d, cs = cos(ph), sn = sin(ph);',
+      '  vec2 iqb = vec2(cs * yb.y - sn * yb.z, sn * yb.y + cs * yb.z);',          // the bursts disagree: its colors turn
+      '  vec2 IQ = mix(ya.yz, iqb, k) * (1.0 - d * 0.8 * smoothstep(0.25, 0.0, s));',   // and drop out near its sync
+      '  gl_FragColor = vec4(clamp(rgb(vec3(Y, IQ)), 0.0, 1.0), 1.0);',
+      '}'
+    ].join('\n')));
+    gl.bindAttribLocation(MIX.prog, loc, 'p');
+    gl.linkProgram(MIX.prog);
+    if (!gl.getProgramParameter(MIX.prog, gl.LINK_STATUS)) throw new Error('mixer link failed');
+    ['uA', 'uF', 'uRes', 'uMx', 'uMx2'].forEach(function (n) { MIX.U[n] = gl.getUniformLocation(MIX.prog, n); });
+    gl.useProgram(MIX.prog); gl.uniform1i(MIX.U.uA, 6); gl.uniform1i(MIX.U.uF, 7); gl.useProgram(prog);
+  } catch (e) { MIX.prog = null; }
+  function mixSize(w, h) {
+    if (MIX.w === w && MIX.h === h) return true;
+    MIX.w = w; MIX.h = h; MIX.fresh = true;
+    gl.activeTexture(gl.TEXTURE7);
+    for (var i = 0; i < 2; i++) {
+      if (!MIX.tex[i]) { MIX.tex[i] = gl.createTexture(); MIX.fb[i] = gl.createFramebuffer(); }
+      gl.bindTexture(gl.TEXTURE_2D, MIX.tex[i]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, MIX.fb[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, MIX.tex[i], 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { MIX.prog = null; }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (typeof hydTex !== 'undefined' && hydTex) gl.bindTexture(gl.TEXTURE_2D, hydTex);   // unit 7 belongs to Hydra's frame
+    return !!MIX.prog;
+  }
+  // one pass of the mixer: the scene (in fboTex) plus the loop, into the other loop texture.
+  // Returns the texture the screen pass should show.
+  function mixPass(dt, kick, t) {
+    if (!MIX.prog || MIX.amt < 0.005) { MIX.fresh = true; return fboTex; }
+    if (!mixSize(rw, rh)) return fboTex;
+    MIX.kick = Math.max(MIX.kick * Math.exp(-dt * 6), kick ? 1 : 0);
+    MIX.roll = (MIX.roll + dt * 0.06 * MIX.dirt + (kick ? 0.025 * MIX.dirt : 0)) % 1;
+    MIX.hue = (MIX.hue + dt * 0.25) % 6.2832;
+    var src = MIX.cur, dst = 1 - MIX.cur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, MIX.fb[dst]);
+    gl.viewport(0, 0, rw, rh);
+    gl.useProgram(MIX.prog);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, fboTex);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, MIX.tex[src]);
+    gl.uniform2f(MIX.U.uRes, rw, rh);
+    gl.uniform4f(MIX.U.uMx, MIX.fresh ? 0 : MIX.amt, MIX.dirt, MIX.loop, t);   // the first pass just fills the loop
+    gl.uniform4f(MIX.U.uMx2, MIX.roll, calm ? 0 : MIX.kick, 0.35 + 0.25 * Math.sin(MIX.hue), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, hydTex);              // give unit 7 back to Hydra's frame
+    MIX.fresh = false; MIX.cur = dst;
+    return MIX.tex[dst];
+  }
+
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
@@ -3572,11 +3678,12 @@ function mirrorseaBoot() {
       gl.useProgram(prog);
     }
     if (useFbo) {
+      var shown = mixPass(dt, ringHit, time);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.useProgram(post);
       gl.activeTexture(gl.TEXTURE6);
-      gl.bindTexture(gl.TEXTURE_2D, fboTex);
+      gl.bindTexture(gl.TEXTURE_2D, shown);
       gl.uniform1i(PU.uImg, 6);
       gl.uniform2f(PU.uSrc, rw, rh);
       gl.uniform2f(PU.uDst, canvas.width, canvas.height);
@@ -4172,6 +4279,7 @@ function mirrorseaBoot() {
     else if (e.key === 's' || e.key === 'S') cycleScope();
     else if (e.key === 'm' || e.key === 'M') cycleLook();
     else if (e.key === 't' || e.key === 'T') knobFlip('analog');
+    else if (e.key === 'd' || e.key === 'D') knobFlip('mix');
     else if (e.key === 'k' || e.key === 'K') togglePulse();
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
     else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
@@ -4257,7 +4365,12 @@ function mirrorseaBoot() {
     { id: 'btype', name: 'Bend type', short: 'Type', min: 0, max: BEND_TYPES.length - 1, step: 1, def: 6, labels: BEND_TYPES, set: function (v) { BND.type = v; } },
     { id: 'ir', name: 'Infrared camera', short: 'IR', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { IRC.level = v; } },
     { id: 'irc', name: 'Infrared color', short: 'IR color', min: 0, max: 1, step: 0.01, def: 0,
-      fmt: function (v) { return v < 0.15 ? 'Green' : v > 0.85 ? 'Pink' : 'Mixed'; }, set: function (v) { IRC.color = v; } }
+      fmt: function (v) { return v < 0.15 ? 'Green' : v > 0.85 ? 'Pink' : 'Mixed'; }, set: function (v) { IRC.color = v; } },
+    { id: 'mix', name: 'Dirty mixer', short: 'Mixer', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { MIX.amt = v; } },
+    { id: 'sync', name: 'Mixer sync', short: 'Sync', min: 0, max: 1, step: 0.01, def: 0.5,
+      fmt: function (v) { return v < 0.02 ? 'Locked' : pct(v); }, set: function (v) { MIX.dirt = v; } },
+    { id: 'loop', name: 'Mixer loop', short: 'Loop', min: -1, max: 1, step: 0.02, def: 0.3,
+      fmt: function (v) { return v > 0.03 ? 'In ' + pct(v) : v < -0.03 ? 'Out ' + pct(-v) : 'Flat'; }, set: function (v) { MIX.loop = v; } }
   ];
   function knobText(k, v) { return k.labels ? k.labels[Math.round(v)] : k.fmt ? k.fmt(v) : String(v); }
   function knobShow(id, v) {
@@ -4377,7 +4490,7 @@ function mirrorseaBoot() {
     });
     KNOB_SPECS.forEach(function (k) { mountKnob(k.id, $('knobs'), false); knobShow(k.id, k.v); });
     onSceneSet = function (i) { knobShow('scene', i); };
-    ['scene', 'bend'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
+    ['scene', 'bend', 'mix'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
   })();
 
   /* ---------- Presets ---------- */
