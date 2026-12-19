@@ -2025,7 +2025,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '68';                                    // shown in Info, to check which version is running
+  var BUILD = '69';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -3622,7 +3622,7 @@ function mirrorseaBoot() {
   function ringAmp(rg, period) { return rg.age > 20 ? 0 : rg.str * Math.exp(-rg.age / period * 0.85); }
   document.addEventListener('visibilitychange', function () { skipFrame = true; });
   var camEnergy = 0.5, orbLv = [0.5, 0.5, 0.5, 0.5], shapesOn = true, shapeAmt = 1;
-  // Kick punch: each kick throws the shapes and the C up (and swells them), by more the louder
+  // Kick punch: each kick throws the floating shapes up (and swells them), by more the louder
   // the bass is, then they settle back over about a third of a second. The shapes also turn a
   // notch on every kick, so the beat reads in their movement and not only in the rings.
   var punchT = 0, punch = 0, kickTurn = 0, kickTurnT = 0, lowLoud = 0;
@@ -3851,8 +3851,8 @@ function mirrorseaBoot() {
     gl.uniform1f(U.uCausOn, causReady ? 1 : 0);
     var sink = 1 - orbAmt;
     gl.uniform4f(U.uOrbC, orbAmt < 0.002 ? 0 : 1,
-      4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6) + 0.7 * punch,
-      21, 0.38 * Math.sin(time * 0.23) * (calm ? 0.4 : 1) + 0.12 * punch);
+      4.9 - 10.5 * sink * sink + 0.3 * Math.sin(time * 0.6),   // the C floats slowly; it does not bounce on kicks
+      21, 0.38 * Math.sin(time * 0.23) * (calm ? 0.4 : 1));
     // front: emblem 72% of screen height, narrowed on tall phones so it never clips
     var frontScale = logoInnerH / Math.min(1.44, 2 * aspect * 0.86 * logoInnerH / logoInnerW);
     var split = 2 + (calm ? 0 : 6 * beatEnv);   // texels; the artwork's own split is one art pixel (2 texels)
