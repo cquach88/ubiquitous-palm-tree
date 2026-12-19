@@ -827,9 +827,13 @@ vec2 orbCHydUV(vec3 p, vec3 n) {
   vec2 uv = orbCUV(p);
   if (uHydFacet < 0.5) return uv;
   // the C flashes by its parts, each as one piece: the crescent, the top, the middle stroke,
-  // the thin stroke inside the curve and the crossbones (a part number kept with its outline)
+  // the thin stroke inside the curve and the crossbones' four arms (a part number kept with its outline)
   vec2 c = uv * (uCB.xy - 80.0) + 40.0;
   float part = floor(texture2D(uLogoSdf, (floor(c * 3.0) + 0.5) / (uCB.xy * 3.0)).a * 255.0 + 0.5);
+  // the crossbones' four arms (parts 5 to 8) look at spots well apart and at different distances
+  // from the middle of Hydra's frame, so even a repeating, turning pattern (Pulse grid) lights
+  // each arm at its own moment
+  if (part > 4.5) return part < 5.5 ? vec2(0.42, 0.56) : part < 6.5 ? vec2(0.74, 0.62) : part < 7.5 ? vec2(0.24, 0.34) : vec2(0.64, 0.12);
   return hydFacet(vec2(part, 3.0), 99.0);
 }
 // Hydra's frame painted onto a surface: partly replacing its color, partly glowing
@@ -2020,7 +2024,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '63';                                    // shown in Info, to check which version is running
+  var BUILD = '64';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2364,6 +2368,27 @@ function mirrorseaBoot() {
     for (i = 0; i < W * H; i++) if (px[i] && !lab[i]) lab[i] = 1;   // any piece no stroke reached
     q = []; for (i = 0; i < W * H; i++) if (lab[i]) q.push(i);
     grow(false);                                        // and out into the space around it
+    // the crossbones in four arms, cut where the two bones cross (the narrowest row, in the
+    // middle of the X): 5 upper left, 6 upper right, 7 lower left, 8 lower right
+    var x0 = W, x1 = -1, y0 = H, y1 = -1, x, y;
+    for (i = 0; i < W * H; i++) if (px[i] && lab[i] === 5) {
+      x = i % W; y = (i / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < 0) return lab;
+    var cx = (x0 + x1) / 2, best = 1e9, cySum = 0, cyN = 0, ya = Math.round(y0 + (y1 - y0) * 0.2), yb = Math.round(y1 - (y1 - y0) * 0.2);
+    for (y = ya; y <= yb; y++) {
+      var lo = W, hi = -1;
+      for (x = x0; x <= x1; x++) { k = y * W + x; if (px[k] && lab[k] === 5) { if (x < lo) lo = x; hi = x; } }
+      if (hi < 0) continue;
+      var span = hi - lo;
+      if (span < best) { best = span; cySum = y; cyN = 1; } else if (span === best) { cySum += y; cyN++; }
+    }
+    var cy = cyN ? cySum / cyN : (y0 + y1) / 2;
+    for (i = 0; i < W * H; i++) if (lab[i] === 5) {
+      x = i % W; y = (i / W) | 0;
+      lab[i] = 5 + (y < cy ? 2 : 0) + (x < cx ? 0 : 1);   // texture rows run bottom to top
+    }
     return lab;
   }
   function buildSdf(px, PW, PH, lab) {
