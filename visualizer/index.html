@@ -174,7 +174,7 @@ button[hidden], .filebtn[hidden] { display: none; }
 /* knobs: turn by dragging up or down (or sideways), the mouse wheel, or the arrow keys;
    double-click a knob to set it back to where it started */
 .knobs { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 4px; }
-#knobs { display: grid; grid-template-columns: repeat(8, 1fr); justify-items: center; gap: 8px 4px; }
+#knobs { display: grid; grid-template-columns: repeat(9, 1fr); justify-items: center; gap: 8px 4px; }
 .knob { flex: 0 0 64px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
 .kdial { width: 52px; height: 52px; border-radius: 50%; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
 .kdial:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -1299,6 +1299,7 @@ uniform sampler2D uWave;
 uniform float uHistRow;
 uniform vec4 uScope;   // display (1 over the scene, 2 on its own), look, colour drift, input gain
 uniform vec4 uTrig;    // seed of the latest beat, seconds since it, kick envelope, beat count
+uniform vec4 uLis;     // Lissajous: cycles across, cycles up, phase, size
 float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 float hash2(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1375,6 +1376,19 @@ vec4 scope(vec2 fc) {
       pr = cu;
     }
     c = phos(hue + 0.3) * glowLine(d, px);
+  } else if (look > 10.5) {                            // Lissajous: one oscillator across, one up; the ratio steps with the beat
+    vec2 q = (p - 0.5) * vec2(asp, 1.0);
+    float d = 1e5;
+    vec2 pr = vec2(sin(uLis.z), 0.0) * uLis.w * (1.0 + 0.14 * wv(1.0, 0.0));
+    for (int i = 1; i <= 96; i++) {
+      float u = float(i) / 96.0, th = u * 6.2832;
+      vec2 cu = vec2(sin(uLis.x * th + uLis.z), sin(uLis.y * th)) * uLis.w * (1.0 + 0.14 * wv(abs(1.0 - 2.0 * u), 0.0));
+      vec2 ba = cu - pr, pa = q - pr;
+      float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+      d = min(d, length(pa - ba * h));
+      pr = cu;
+    }
+    c = phos(hue + 0.55 + 0.25 * length(q)) * glowLine(d, px);
   } else {                                             // looks that change on every beat
     float sd = uTrig.x, age = uTrig.y;
     float fade = max(0.35, 1.0 - age * 1.2);
@@ -1991,7 +2005,7 @@ function mirrorseaBoot() {
     gl.bindAttribLocation(scopeProg, loc, 'p');
     gl.linkProgram(scopeProg);
     if (!gl.getProgramParameter(scopeProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(scopeProg) || 'link failed');
-    ['uRes', 'uWave', 'uHistRow', 'uScope', 'uTrig'].forEach(function (n) { SU[n] = gl.getUniformLocation(scopeProg, n); });
+    ['uRes', 'uWave', 'uHistRow', 'uScope', 'uTrig', 'uLis'].forEach(function (n) { SU[n] = gl.getUniformLocation(scopeProg, n); });
     gl.useProgram(scopeProg); gl.uniform1i(SU.uWave, 1); gl.useProgram(prog);
   } catch (e) { scopeProg = null; scopeBroken = true; }
 
@@ -2081,7 +2095,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '72';                                    // shown in Info, to check which version is running
+  var BUILD = '73';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2568,6 +2582,259 @@ function mirrorseaBoot() {
     return aftOut[0];
   }
 
+  /* ---------- Video synth stage ----------
+     The moves of an analog video synthesizer, each on its own knob and each skipped while
+     its knob is at zero.
+       Warp       bends the picture's geometry: tunnel, swirl, ripple, pinch, wobble, polar.
+       Feedback   a camera pointed at its own monitor: the picture feeds back zoomed, turned
+                  and with its hue drifting, so bright things leave spiraling corridors.
+       Slit scan  each part of the picture comes from a different moment of the last second.
+       Sag        bright areas streak sideways and pull their line down, like a tired signal.
+       Colorize   brightness mapped onto a palette: rainbow, thermal, chrome or neon.
+       Composite  the picture squeezed through one wire as brightness plus a color carrier
+                  and decoded again: crawling dots, rainbow fringes, color bleed. */
+  var WARP_TYPES = ['Tunnel', 'Swirl', 'Ripple', 'Pinch', 'Wobble', 'Polar'];
+  var SLIT_DIRS = ['Across', 'Up', 'Out', 'Bright'];
+  var PALETTES = ['Rainbow', 'Thermal', 'Chrome', 'Neon'];
+  var WRP = { amt: 0, type: 0, kick: 0, pr: null, tex: [], fb: [], w: 0, h: 0 };
+  var FBK = { amt: 0, zoom: 0.35, spin: 0.15, kick: 0, hue: 0, pr: null, tex: [], fb: [], w: 0, h: 0, cur: 0, fresh: true };
+  var SLT = { amt: 0, dir: 0, pr: null, copy: null, atlas: [], afb: [], tex: [], fb: [], w: 0, h: 0, tw: 0, th: 0, ix: 0, have: 0, acc: 0 };
+  var SIG = { sag: 0, col: 0, pal: 0, pr: null, tex: [], fb: [], w: 0, h: 0, frame: 0 };
+  var CMP = { amt: 0, pr: null, tex: [], fb: [], w: 0, h: 0 };
+  var SLIT_N = 16, SLIT_RATE = 24;                    // frames kept, and how many are taken a second
+  var FXH = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n' +
+    'uniform sampler2D uA, uB;\nuniform vec2 uRes;\n' +
+    'float lu(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n' +
+    'float h21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n' +
+    'vec2 fold(vec2 u) { return 1.0 - abs(mod(u, 2.0) - 1.0); }\n';   // off one edge, back in mirrored
+  function fxProg(fs, names) {
+    if (!useFbo) return null;
+    try {
+      var pr = gl.createProgram();
+      gl.attachShader(pr, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+      gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, FXH + fs.join('\n')));
+      gl.bindAttribLocation(pr, loc, 'p'); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('link failed');
+      var u = {};
+      ['uA', 'uB', 'uRes'].concat(names).forEach(function (n) { u[n] = gl.getUniformLocation(pr, n); });
+      gl.useProgram(pr); gl.uniform1i(u.uA, 6); gl.uniform1i(u.uB, 7);
+      gl.useProgram(prog);
+      return { p: pr, U: u };
+    } catch (e) { try { gl.useProgram(prog); } catch (e2) {} return null; }
+  }
+  // draw into fb from src (unit 6) and, if given, aux (unit 7); leaves unit 7 active
+  function fxBegin(pr, fb, src, aux, w, h) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(pr.p);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.activeTexture(gl.TEXTURE7); if (aux) gl.bindTexture(gl.TEXTURE_2D, aux);
+    gl.uniform2f(pr.U.uRes, w, h);
+  }
+  function fxEnd() { gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, hydTex); }
+  function fxSize(o, n) {                             // n render-size targets for a stage, remade when the size changes
+    if (o.w === rw && o.h === rh) return true;
+    o.w = rw; o.h = rh; o.fresh = true;
+    if (!rtMake(n, rw, rh, o.tex, o.fb)) { o.pr = null; return false; }
+    return true;
+  }
+
+  WRP.pr = fxProg([
+    'uniform vec4 uW;',                                // amount, type, time, kick
+    'void main() {',
+    '  vec2 uv = gl_FragCoord.xy / uRes, as = vec2(uRes.x / uRes.y, 1.0);',
+    '  float k = uW.x, ty = uW.y, t = uW.z, kick = uW.w, dim = 1.0;',
+    '  vec2 q = (uv - 0.5) * as;',
+    '  float r = length(q) + 1e-4, a = atan(q.y, q.x);',
+    '  vec2 w = uv;',
+    '  if (ty < 0.5) {',                               // Tunnel: angle across, depth away, flying in
+    '    w = mix(uv, vec2(abs(a) / 3.14159, 0.22 / r + t * 0.35), k);',
+    '    dim = mix(1.0, smoothstep(0.02, 0.32, r), k);',
+    '  } else if (ty < 1.5) {',                        // Swirl: the middle turns more than the edges
+    '    a += k * 5.0 * exp(-r * 2.2) * (0.75 + 0.25 * sin(t * 0.6)) * (1.0 + 0.5 * kick);',
+    '    w = r * vec2(cos(a), sin(a)) / as + 0.5;',
+    '  } else if (ty < 2.5) {',                        // Ripple: rings running outward
+    '    w = q * ((r + k * 0.05 * sin(r * 34.0 - t * 5.0) * (1.0 + kick)) / r) / as + 0.5;',
+    '  } else if (ty < 3.5) {',                        // Pinch: the middle drawn to a point; the kick pushes it back out
+    '    float R = 0.5 * length(as);',
+    '    w = q * (R * pow(r / R, exp(k * (1.3 * kick - 0.9))) / r) / as + 0.5;',
+    '  } else if (ty < 4.5) {',                        // Wobble: slow waves both ways
+    '    w = uv + k * 0.05 * (1.0 + 0.6 * kick) * vec2(sin(uv.y * 13.0 + t * 2.3) + 0.5 * sin(uv.y * 31.0 - t * 3.1),',
+    '                                                   sin(uv.x * 11.0 + t * 1.7) + 0.5 * sin(uv.x * 27.0 + t * 2.9));',
+    '  } else {',                                      // Polar: the picture wrapped around the middle
+    '    w = mix(uv, vec2(abs(a) / 3.14159, r * 1.5), k);',
+    '  }',
+    '  gl_FragColor = vec4(texture2D(uA, fold(w)).rgb * dim, 1.0);',
+    '}'], ['uW']);
+  function warpPass(src, dt, kick, t) {
+    WRP.kick = Math.max(WRP.kick * Math.exp(-dt * 7), kick && !calm ? 1 : 0);
+    if (!WRP.pr || WRP.amt < 0.005 || !fxSize(WRP, 1)) return src;
+    fxBegin(WRP.pr, WRP.fb[0], src, null, rw, rh);
+    gl.uniform4f(WRP.pr.U.uW, WRP.amt, WRP.type, t % 1000, WRP.kick);
+    fxEnd();
+    return WRP.tex[0];
+  }
+
+  FBK.pr = fxProg([
+    'uniform vec4 uF;',                                // gain, zoom, turn, hue step
+    'uniform float uFresh;',
+    'void main() {',
+    '  vec2 uv = gl_FragCoord.xy / uRes, as = vec2(uRes.x / uRes.y, 1.0);',
+    '  vec3 a = texture2D(uA, uv).rgb;',
+    '  vec2 q = (uv - 0.5) * as;',
+    '  float cs = cos(uF.z), sn = sin(uF.z);',
+    '  vec2 u2 = vec2(q.x * cs - q.y * sn, q.x * sn + q.y * cs) * uF.y / as + 0.5;',
+    '  vec3 f = texture2D(uB, u2).rgb * step(0.0, u2.x) * step(u2.x, 1.0) * step(0.0, u2.y) * step(u2.y, 1.0);',
+    '  float ch = cos(uF.w), sh = sin(uF.w);',
+    '  vec3 ax = vec3(0.57735);',                      // the hue turns around the gray axis
+    '  f = f * ch + cross(ax, f) * sh + ax * dot(ax, f) * (1.0 - ch);',
+    '  f = max(f, 0.0) * smoothstep(0.06, 0.3, lu(f)) * uF.x - 1.5 / 255.0;',   // only what is bright comes back, a little dimmer
+    '  gl_FragColor = vec4(clamp(uFresh > 0.5 ? a : max(a, f), 0.0, 1.0), 1.0);',
+    '}'], ['uF', 'uFresh']);
+  function feedPass(src, dt, kick) {
+    FBK.kick = Math.max(FBK.kick * Math.exp(-dt * 6), kick && !calm ? 1 : 0);
+    if (!FBK.pr || FBK.amt < 0.005) { FBK.fresh = true; return src; }
+    if (!fxSize(FBK, 2)) return src;
+    var f = Math.min(3, dt * 60), to = 1 - FBK.cur;
+    fxBegin(FBK.pr, FBK.fb[to], src, FBK.tex[FBK.cur], rw, rh);
+    gl.uniform4f(FBK.pr.U.uF, Math.pow(0.62 + 0.36 * FBK.amt, f), Math.exp(-FBK.zoom * 0.05 * f * (1 + 0.7 * FBK.kick)),
+      FBK.spin * 0.05 * f, 0.1 * FBK.amt * f);
+    gl.uniform1f(FBK.pr.U.uFresh, FBK.fresh ? 1 : 0);
+    fxEnd();
+    FBK.cur = to; FBK.fresh = false;
+    return FBK.tex[to];
+  }
+
+  SLT.copy = fxProg([
+    'uniform vec4 uRect;',
+    'void main() { gl_FragColor = vec4(texture2D(uA, (gl_FragCoord.xy - uRect.xy) / uRect.zw).rgb, 1.0); }'], ['uRect']);
+  SLT.pr = fxProg([
+    'uniform vec4 uS;',                                // longest delay in frames, direction, newest frame, time since it (in frames)
+    'uniform vec3 uT;',                                // half a texel of a tile, frames held so far
+    'vec3 tile(float age, vec2 uv) {',
+    '  float ix = floor(mod(uS.z - min(age, uT.z) + 32.0, 16.0) + 0.5);',
+    '  vec2 o = vec2(mod(ix, 4.0), floor(ix / 4.0 + 0.01));',
+    '  return texture2D(uB, (o + clamp(uv, uT.xy, 1.0 - uT.xy)) * 0.25).rgb;',
+    '}',
+    'void main() {',
+    '  vec2 uv = gl_FragCoord.xy / uRes;',
+    '  vec3 a = texture2D(uA, uv).rgb;',
+    '  float d = uS.y < 0.5 ? uv.x : uS.y < 1.5 ? uv.y : uS.y < 2.5 ? length((uv - 0.5) * vec2(uRes.x / uRes.y, 1.0)) * 1.6 : lu(a);',
+    '  float D = clamp(d, 0.0, 1.0) * uS.x, x = D - uS.w, k = floor(x);',
+    '  vec3 c = x < 0.0 ? mix(a, tile(0.0, uv), D / max(uS.w, 0.001)) : mix(tile(k, uv), tile(k + 1.0, uv), x - k);',
+    '  gl_FragColor = vec4(c, 1.0);',
+    '}'], ['uS', 'uT']);
+  var maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+  function slitPass(src, dt) {
+    if (!SLT.pr || !SLT.copy || SLT.amt < 0.005) { SLT.have = 0; return src; }
+    if (SLT.w !== rw || SLT.h !== rh) {
+      SLT.w = rw; SLT.h = rh; SLT.have = 0; SLT.acc = 1;
+      SLT.tw = Math.max(8, Math.min(rw >> 1, maxTex >> 2)); SLT.th = Math.max(8, Math.min(rh >> 1, maxTex >> 2));
+      if (!rtMake(1, SLT.tw * 4, SLT.th * 4, SLT.atlas, SLT.afb) || !rtMake(1, rw, rh, SLT.tex, SLT.fb)) { SLT.pr = null; return src; }
+    }
+    var iv = 1 / SLIT_RATE;
+    SLT.acc += dt;
+    if (SLT.acc >= iv || !SLT.have) {                 // keep this frame
+      SLT.acc = SLT.acc >= 2 * iv ? 0 : Math.max(0, SLT.acc - iv);
+      SLT.ix = (SLT.ix + 1) % SLIT_N; SLT.have = Math.min(SLIT_N, SLT.have + 1);
+      var tx = (SLT.ix % 4) * SLT.tw, ty = Math.floor(SLT.ix / 4) * SLT.th;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, SLT.afb[0]);
+      gl.viewport(tx, ty, SLT.tw, SLT.th);
+      gl.useProgram(SLT.copy.p);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, src);
+      gl.uniform4f(SLT.copy.U.uRect, tx, ty, SLT.tw, SLT.th);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    fxBegin(SLT.pr, SLT.fb[0], src, SLT.atlas[0], rw, rh);
+    gl.uniform4f(SLT.pr.U.uS, SLT.amt * (SLIT_N - 3), SLT.dir, SLT.ix, SLT.acc / iv);
+    gl.uniform3f(SLT.pr.U.uT, 0.5 / SLT.tw, 0.5 / SLT.th, SLT.have - 1);
+    fxEnd();
+    return SLT.tex[0];
+  }
+
+  SIG.pr = fxProg([
+    'uniform vec4 uG;',                                // sag, colorize, palette, drift
+    'uniform float uSeed;',
+    'vec3 pal(float t) {',
+    '  float ty = uG.z, d = uG.w;',
+    '  if (ty < 0.5) return (0.5 + 0.5 * cos(6.2832 * (t * 1.6 + d + vec3(0.0, 0.33, 0.67)))) * smoothstep(0.0, 0.12, t);',
+    '  if (ty < 1.5) {',                               // thermal: black, violet, red, amber, white
+    '    vec3 c = mix(vec3(0.0, 0.0, 0.06), vec3(0.42, 0.0, 0.62), smoothstep(0.0, 0.28, t));',
+    '    c = mix(c, vec3(0.95, 0.14, 0.1), smoothstep(0.25, 0.52, t));',
+    '    c = mix(c, vec3(1.0, 0.76, 0.1), smoothstep(0.5, 0.78, t));',
+    '    return mix(c, vec3(1.0), smoothstep(0.78, 1.0, t));',
+    '  }',
+    '  if (ty < 2.5) {',                               // chrome: dark earth up to a bright horizon, then dark sky up to white
+    '    float h = fract(t * 2.0 - 0.0001);',
+    '    return t < 0.5 ? mix(vec3(0.1, 0.05, 0.02), vec3(1.0, 0.86, 0.6), h * h) : mix(vec3(0.04, 0.08, 0.34), vec3(0.9, 0.97, 1.0), h);',
+    '  }',
+    '  float b = t * 6.0 + d * 3.0, e = abs(fract(b) - 0.5) * 2.0;',   // neon: bands with lit edges
+    '  vec3 n = 0.5 + 0.5 * cos(6.2832 * (floor(b) * 0.23 + vec3(0.0, 0.33, 0.67)));',
+    '  return n * n * 1.5 * (0.2 + 0.8 * e * e * e) * smoothstep(0.03, 0.12, t);',
+    '}',
+    'void main() {',
+    '  vec2 uv = gl_FragCoord.xy / uRes;',
+    '  vec3 c = texture2D(uA, uv).rgb;',
+    '  if (uG.x > 0.003) {',
+    '    float len = 0.05 + 0.3 * uG.x, j = h21(gl_FragCoord.xy + uSeed), line = 0.0;',
+    '    vec3 acc = vec3(0.0);',
+    '    for (int i = 0; i < 14; i++) {',
+    '      float f = (float(i) + j) / 14.0;',
+    '      vec3 s = texture2D(uA, vec2(uv.x - f * len, uv.y)).rgb * step(f * len, uv.x);',
+    '      float b = lu(s);',
+    '      acc += s * smoothstep(0.45, 0.9, b) * exp(-f * 3.0);',
+    '      line += b;',
+    '    }',
+    '    c += acc * uG.x * 0.32;',                     // what is bright streaks to the right
+    '    c *= 1.0 - uG.x * 0.55 * smoothstep(0.25, 0.8, line / 14.0);',   // and a line with a lot of white in it sags
+    '  }',
+    '  if (uG.y > 0.003) c = mix(c, pal(clamp(lu(c), 0.0, 1.0)), uG.y);',
+    '  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);',
+    '}'], ['uG', 'uSeed']);
+  function signalPass(src, t) {
+    if (!SIG.pr || (SIG.sag < 0.005 && SIG.col < 0.005) || !fxSize(SIG, 1)) return src;
+    SIG.frame++;
+    fxBegin(SIG.pr, SIG.fb[0], src, null, rw, rh);
+    gl.uniform4f(SIG.pr.U.uG, SIG.sag, SIG.col, SIG.pal, (t * 0.05 + 0.15 * bass) % 1);
+    gl.uniform1f(SIG.pr.U.uSeed, (SIG.frame % 61) * 7.3);
+    fxEnd();
+    return SIG.tex[0];
+  }
+
+  CMP.pr = fxProg([
+    'uniform vec4 uN;',                                // amount, carrier phase, sample step in pixels, tint error
+    'vec3 yiq(vec3 c) { return vec3(lu(c), dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312))); }',
+    'void main() {',
+    '  float k = uN.x, st = uN.z;',
+    '  vec2 uv = gl_FragCoord.xy / uRes, px = floor(gl_FragCoord.xy / st);',
+    '  float ph0 = 1.5708 * px.x + 3.14159 * px.y + uN.y;',   // four samples to a cycle, flipped on every line
+    '  float sig = 1.6 + 2.6 * k, sh = 2.0 * k, ci = 0.0, cq = 0.0, ws = 0.0, m0 = 0.0, m1 = 0.0, m2 = 0.0;',
+    '  for (int i = -6; i <= 6; i++) {',
+    '    float fi = float(i), ph = ph0 + 1.5708 * fi;',
+    '    vec3 s = yiq(texture2D(uA, uv + vec2(fi * st / uRes.x, 0.0)).rgb);',
+    '    float cp = cos(ph), sp = sin(ph);',
+    '    float comp = s.x + s.y * cp + s.z * sp;',     // the one wire
+    '    float w = exp(-(fi + sh) * (fi + sh) / (2.0 * sig * sig));',   // color is read wide and a little late: it bleeds
+    '    ci += comp * cp * w; cq += comp * sp * w; ws += w;',
+    '    if (i == -1) m0 = comp; if (i == 0) m1 = comp; if (i == 1) m2 = comp;',
+    '  }',
+    '  float al = 0.5 - 0.17 * k;',                    // a cheap filter: some of the carrier stays in the brightness as dots
+    '  float y = (m0 + m2) * al + m1 * (1.0 - 2.0 * al);',
+    '  vec2 iq = 2.0 * vec2(ci, cq) / ws * (1.0 + 0.25 * k);',
+    '  float cs = cos(uN.w), sn = sin(uN.w);',
+    '  iq = vec2(iq.x * cs - iq.y * sn, iq.x * sn + iq.y * cs);',
+    '  vec3 o = vec3(y + 0.956 * iq.x + 0.621 * iq.y, y - 0.272 * iq.x - 0.647 * iq.y, y - 1.106 * iq.x + 1.703 * iq.y);',
+    '  gl_FragColor = vec4(clamp(mix(texture2D(uA, uv).rgb, o, smoothstep(0.0, 0.3, k)), 0.0, 1.0), 1.0);',
+    '}'], ['uN']);
+  function compositePass(src, t) {
+    if (!CMP.pr || CMP.amt < 0.005 || !fxSize(CMP, 1)) return src;
+    fxBegin(CMP.pr, CMP.fb[0], src, null, rw, rh);
+    gl.uniform4f(CMP.pr.U.uN, CMP.amt, calm ? 0 : (Math.floor(t * 30) % 4) * 1.5708, Math.max(1, Math.round(rh / 400)),
+      0.22 * CMP.amt * Math.sin(t * 0.7));
+    fxEnd();
+    return CMP.tex[0];
+  }
+
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
@@ -2896,11 +3163,17 @@ function mirrorseaBoot() {
   /* ---------- Scope layer state ---------- */
   var SCOPE_SHOW = ['off', 'overlay', 'full'];
   var SCOPE_SHOW_LABEL = { off: 'Scope: Off', overlay: 'Scope: Over scene', full: 'Scope: Full' };
-  var SCOPE_LOOKS = ['Trace', 'Sweep', 'Ridges', 'Ring', 'Figure', 'Blinds', 'Brackets', 'Neon bars', 'Blocks', 'Glyphs', 'Strobe', 'Random'];
+  var SCOPE_LOOKS = ['Trace', 'Sweep', 'Ridges', 'Ring', 'Figure', 'Blinds', 'Brackets', 'Neon bars', 'Blocks', 'Glyphs', 'Strobe', 'Lissajous', 'Random'];
+  var LIS = [[1, 2], [3, 2], [2, 3], [3, 4], [1, 3], [5, 4], [2, 5], [3, 5]], lisIx = 0, lisPh = 0;
   var scopeShow = 'off', scopeLook = 0, randLook = 0, trigSeed = 0.5, trigAt = -10, trigCount = 0;
   try {
     var ss = LS.getItem('mirrorsea.scope'); if (SCOPE_SHOW.indexOf(ss) >= 0) scopeShow = ss;
-    var sl = parseInt(LS.getItem('mirrorsea.scopeLook'), 10); if (sl >= 0 && sl < SCOPE_LOOKS.length) scopeLook = sl;
+    var sl = parseInt(LS.getItem('mirrorsea.scopeLook'), 10);
+    if (!LS.getItem('mirrorsea.looks2')) {            // Lissajous took Random's old place in the list
+      if (sl === 11) { sl = 12; LS.setItem('mirrorsea.scopeLook', '12'); }
+      LS.setItem('mirrorsea.looks2', '1');
+    }
+    if (sl >= 0 && sl < SCOPE_LOOKS.length) scopeLook = sl;
   } catch (e) {}
   var LOGO_MODES = ['prismatic', 'orb', 'glass3d', 'pixel-sky', 'off'];
   var LOGO_LABEL = { prismatic: 'Logo: Prismatic C (3D)', orb: 'Logo: Orb C (3D)', glass3d: 'Logo: Glass C (3D)', 'pixel-sky': 'Logo: Pixel sky', off: 'Logo: Off' };
@@ -3878,8 +4151,9 @@ function mirrorseaBoot() {
     if (beatHit && !calm) glitch = Math.max(glitch, 0.35 + 0.65 * beat);
     if (beatHit) {
       trigSeed = Math.floor(Math.random() * 997) + 0.5; trigAt = time; trigCount++;
+      if (trigCount % 4 === 0) lisIx = (lisIx + 1 + Math.floor(Math.random() * (LIS.length - 1))) % LIS.length;
       if (scopeLook === SCOPE_LOOKS.length - 1 && trigCount % 8 === 0) {   // Random: a new look every 8 beats (never strobe)
-        var nl; do { nl = Math.floor(Math.random() * 10); } while (nl === randLook);
+        var nl; do { nl = Math.floor(Math.random() * 11); if (nl === 10) nl = 11; } while (nl === randLook);
         randLook = nl;
       }
     }
@@ -3968,6 +4242,8 @@ function mirrorseaBoot() {
       gl.uniform1f(SU.uHistRow, histRow);
       gl.uniform4f(SU.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
       gl.uniform4f(SU.uTrig, trigSeed, time - trigAt, beatEnv, trigCount);
+      lisPh = (lisPh + dt * (0.5 + 2.5 * mid)) % 6.2832;
+      gl.uniform4f(SU.uLis, LIS[lisIx][0], LIS[lisIx][1], lisPh, 0.3 + 0.05 * beatEnv);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       var checkScope = scopeChecks++ < 3;
       if (checkScope) while (gl.getError()) {}
@@ -3980,7 +4256,9 @@ function mirrorseaBoot() {
       gl.useProgram(prog);
     }
     if (useFbo) {
-      var shown = afterPass(trailsPass(mixPass(dt, fxHit, time), dt, fxHit), dt, fxHit);
+      var shown = feedPass(warpPass(slitPass(mixPass(dt, fxHit, time), dt), dt, fxHit, time), dt, fxHit);
+      shown = afterPass(trailsPass(shown, dt, fxHit), dt, fxHit);
+      shown = compositePass(signalPass(shown, time), time);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.useProgram(post);
@@ -4110,7 +4388,16 @@ function mirrorseaBoot() {
     ['Capture over scene (s1)',
      'src(s1)\n  .blend(src(s0), () => 0.35 + kick * 0.3)\n  .modulate(noise(2), () => bass * 0.03)\n  .out()'],
     ['Capture on objects (s1)',
-     '// set "Shows on" to Objects\nsrc(s1)\n  .kaleid(() => 2 + Math.round(kick * 2 + bass * 2))\n  .out()']
+     '// set "Shows on" to Objects\nsrc(s1)\n  .kaleid(() => 2 + Math.round(kick * 2 + bass * 2))\n  .out()'],
+    // video oscillator patterns: the music bends each oscillator's frequency
+    ['Rolling bars (oscillator)',
+     'osc(() => 6 + bass * 34, 0.18, () => 0.5 + treb * 1.5)\n  .rotate(Math.PI / 2)\n  .modulate(osc(() => 2 + mid * 6, 0.1), () => 0.04 + kick * 0.3)\n  .contrast(1.4)\n  .out()'],
+    ['Moire rings (oscillator)',
+     'osc(() => 60 + bass * 40, 0.03, 0).kaleid(100)\n  .diff(osc(() => 64 + mid * 40, -0.02, 0).kaleid(100)\n    .scrollX(() => 0.06 + kick * 0.12).scrollY(() => snare * 0.08))\n  .thresh(0.5, 0.12)\n  .color(() => 0.5 + hat, 0.9, 1.4)\n  .out()'],
+    ['Checkerboard (oscillator)',
+     'osc(() => 20 + Math.round(bass * 4) * 10, 0.06, 0).thresh(0.5, 0.01)\n  .diff(osc(() => 12 + Math.round(mid * 4) * 6, 0.04, 0).rotate(Math.PI / 2).thresh(0.5, 0.01))\n  .rotate(() => snare * 0.2)\n  .color(1, () => 0.3 + kick * 0.7, () => 0.9 - kick * 0.5)\n  .out()'],
+    ['Folded bands (oscillator)',
+     "setFunction({ name: 'wavefold', type: 'color', inputs: [{ type: 'float', name: 'gain', default: 2 }],\n  glsl: 'return vec4(abs(mod(_c0.rgb * gain + 1.0, 2.0) - 1.0), _c0.a);' })\nosc(() => 3 + mid * 5, 0.08, 1.3)\n  .modulate(noise(1.5, 0.1), () => 0.05 + bass * 0.15)\n  .wavefold(() => 1.5 + bass * 5 + kick * 2)\n  .out()"]
   ];
   HYDRA_PRESETS.forEach(function (pr, i) {
     var o = document.createElement('option'); o.value = String(i); o.textContent = (i + 1) + '  ' + pr[0];
@@ -4585,6 +4872,12 @@ function mirrorseaBoot() {
     else if (e.key === 'd' || e.key === 'D') knobFlip('mix');
     else if (e.key === 'g' || e.key === 'G') knobFlip('trails');
     else if (e.key === 'a' || e.key === 'A') knobFlip('after');
+    else if (e.key === 'w' || e.key === 'W') knobFlip('warp');
+    else if (e.key === 'e' || e.key === 'E') knobFlip('feed');
+    else if (e.key === 'x' || e.key === 'X') knobFlip('slit');
+    else if (e.key === 'z' || e.key === 'Z') knobFlip('sag');
+    else if (e.key === 'u' || e.key === 'U') knobFlip('tint');
+    else if (e.key === 'c' || e.key === 'C') knobFlip('comp');
     else if (e.key === 'k' || e.key === 'K') togglePulse();
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
     else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
@@ -4683,7 +4976,20 @@ function mirrorseaBoot() {
       fmt: function (v) { return v < 0.02 ? 'Own colors' : pct(v); }, set: function (v) { TRL.hue = v; } },
     { id: 'after', name: 'Afterimage', short: 'Afterimage', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { AFT.amt = v; } },
     { id: 'linger', name: 'Afterimage linger', short: 'Linger', min: 0, max: 1, step: 0.01, def: 0.45,
-      fmt: function (v) { return (0.25 + 2.75 * v * v).toFixed(1) + ' s'; }, set: function (v) { AFT.linger = v; } }
+      fmt: function (v) { return (0.25 + 2.75 * v * v).toFixed(1) + ' s'; }, set: function (v) { AFT.linger = v; } },
+    { id: 'warp', name: 'Warp', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { WRP.amt = v; } },
+    { id: 'wtype', name: 'Warp shape', short: 'Shape', min: 0, max: WARP_TYPES.length - 1, step: 1, def: 0, labels: WARP_TYPES, set: function (v) { WRP.type = v; } },
+    { id: 'feed', name: 'Feedback', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { FBK.amt = v; } },
+    { id: 'fzoom', name: 'Feedback zoom', short: 'Zoom', min: -1, max: 1, step: 0.02, def: 0.35,
+      fmt: function (v) { return v > 0.03 ? 'In ' + pct(v) : v < -0.03 ? 'Out ' + pct(-v) : 'Flat'; }, set: function (v) { FBK.zoom = v; } },
+    { id: 'fspin', name: 'Feedback spin', short: 'Spin', min: -1, max: 1, step: 0.02, def: 0.15,
+      fmt: function (v) { return v > 0.03 ? 'Left ' + pct(v) : v < -0.03 ? 'Right ' + pct(-v) : 'None'; }, set: function (v) { FBK.spin = v; } },
+    { id: 'slit', name: 'Slit scan', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { SLT.amt = v; } },
+    { id: 'sdir', name: 'Slit scan direction', short: 'Scan', min: 0, max: SLIT_DIRS.length - 1, step: 1, def: 0, labels: SLIT_DIRS, set: function (v) { SLT.dir = v; } },
+    { id: 'sag', name: 'Sag and smear', short: 'Sag', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { SIG.sag = v; } },
+    { id: 'tint', name: 'Colorize', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { SIG.col = v; } },
+    { id: 'pal', name: 'Colorize palette', short: 'Palette', min: 0, max: PALETTES.length - 1, step: 1, def: 0, labels: PALETTES, set: function (v) { SIG.pal = v; } },
+    { id: 'comp', name: 'Composite color', short: 'Composite', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { CMP.amt = v; } }
   ];
   function knobText(k, v) { return k.labels ? k.labels[Math.round(v)] : k.fmt ? k.fmt(v) : String(v); }
   function knobShow(id, v) {
@@ -4803,7 +5109,7 @@ function mirrorseaBoot() {
     });
     KNOB_SPECS.forEach(function (k) { mountKnob(k.id, $('knobs'), false); knobShow(k.id, k.v); });
     onSceneSet = function (i) { knobShow('scene', i); };
-    ['scene', 'bend', 'mix', 'trails', 'after'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
+    ['scene', 'bend', 'mix', 'trails', 'after', 'warp', 'feed'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
   })();
 
   /* ---------- Lost show ----------
@@ -4830,7 +5136,7 @@ function mirrorseaBoot() {
   // Hydra presets: 0 Kaleidoscope, 1 Echo trails, 2 Liquid warp, 3 Pixel crunch, 4 Neon edges,
   //         5 Glitch slices, 6 Rings, 7 Noise flow, 8 Pulse grid (6 to 8 go on the objects)
   // scope looks: 0 Trace, 1 Sweep, 2 Ridges, 3 Ring, 4 Figure, 5 Blinds, 6 Brackets, 7 Neon bars,
-  //         8 Blocks, 9 Glyphs
+  //         8 Blocks, 9 Glyphs, 10 Strobe, 11 Lissajous
   function bar(n) { return 0.26 + 2 * (n - 1); }
   function hsh(n) { var x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); }
   function showLoad() {
@@ -4956,6 +5262,7 @@ function mirrorseaBoot() {
     // Analog TV stays at full the whole way; every section carries some glitch, rainbow trails and afterimage
     var analog = 1, bend = 0, btype = 6, ir = 0, irc = 0, mix = 0.12, dirt = 0.4, loop = 0.3, trails = 0.14, stut = 0.35, hue = 0.45;
     var after = 0.22, linger = 0.45, speed = 1;
+    var warp = 0, wtype = 0, feed = 0, fzoom = 0.35, fspin = 0.15, slit = 0, sdir = 0, sag = 0, colz = 0, pal = 0, comp = 0;
     var blur = 0, desat = 0, tint = PALE, bright = 1, chroma = 0, snow = 0, pix = 0, tunnel = 0, flash = 0, scan = 0, vshift = 0, mfade = 1;
     var repeat = 0, hold = false, bars = false, sec, rev = false;
     s.bendT = -1;
@@ -4983,7 +5290,7 @@ function mirrorseaBoot() {
       }
     } else if (t < bar(49) - 0.06) {                  // 5 First steps again, damage left on it
       sec = 5; scene = 5; hyd = [8, 'objects']; chroma = 0.003; scope = 'overlay'; look = 7;
-      bend = 0.18; btype = 2; mix = 0.16; trails = 0.18; hue = 0.5; after = 0.32;
+      bend = 0.18; btype = 2; mix = 0.16; trails = 0.18; hue = 0.5; after = 0.32; comp = 0.35;
       if (t > 95.3 && t < 95.8) hold = true;          // freeze on the near silence...
       else if (t >= 95.8) mfade = 0;                  // ...then black, until the pickup
     } else if (t < bar(61)) {                         // 6 Deeper: Prism Void, the heaviest damage, infrared at its peak
@@ -4993,12 +5300,14 @@ function mirrorseaBoot() {
       bend = 0.35 + 0.5 * g; btype = 4; mix = 0.32 + 0.3 * g; dirt = 0.65; loop = 0.5;
       trails = pk ? 0.7 : 0.45; stut = 0.45; hue = 0.35; after = pk ? 0.5 : 0.35; linger = 0.5;
       ir = pk ? 0.85 : 0; irc = 0; tunnel = 0.6; speed = 1.5;
+      warp = pk ? 0.2 + 0.3 * g : 0; wtype = 0; feed = pk ? 0.3 : 0.45; fzoom = 0.5; fspin = 0.25; sag = 0.25;
       if (t >= bar(57)) { scope = 'overlay'; look = 5; btype = 1; }
     } else if (t < bar(65)) {                         // 7 Losing the signal: the test pattern, then snow
       sec = 7; scene = 6; bars = true; logo = 'orb';
       var kl = sm(bar(61), bar(65) + 0.1, t);
       mix = 0.3 + 0.55 * kl; dirt = 0.5 + 0.5 * kl; bend = 0.15 + 0.3 * kl; btype = 0; pix = 1 + 9 * kl * kl;
       snow = 0.85 * sm(bar(63), bar(65) + 0.1, t); speed = 0.5; trails = 0.2; hue = 0.5; after = 0.3;
+      comp = 0.3 + 0.7 * kl; sag = 0.7 * kl;
     } else if (t < bar(81)) {                         // 8 Lost: nothing, a heartbeat on the scope, then the world again
       sec = 8; scene = 6;
       if (t < 132) {                                  // black, one unstable scanline
@@ -5006,7 +5315,7 @@ function mirrorseaBoot() {
         scan = t < 128.5 ? sm(bar(65), 128.5, t) : 1; snow = t < 128.5 ? 0.9 * (1 - sm(bar(65), 128.5, t)) : 0;
       } else if (t < bar(71)) {                       // the pad returns: the scope alone, pumping
         logo = 'off'; shapes = false; scope = 'full'; look = 3; mfade = sm(132, 135, t); speed = 0.5;
-        mix = 0.14; dirt = 0.3; trails = 0.2; hue = 0.6; after = 0.35; linger = 0.6;
+        mix = 0.14; dirt = 0.3; trails = 0.2; hue = 0.6; after = 0.35; linger = 0.6; feed = 0.7; fzoom = 0.45; fspin = 0.3;
       } else {                                        // the world comes back; the C rises; the riser lifts it
         var r = sm(bar(77), 160, t);
         logo = 'orb'; shapes = t >= bar(75); scope = 'overlay'; look = r > 0 ? 1 : 3; hyd = t >= bar(77) ? [1, 'screen'] : null;
@@ -5024,19 +5333,21 @@ function mirrorseaBoot() {
       hyd = dk ? [1, 'screen'] : [8, 'objects'];
       bend = 0.16 + 0.36 * g + (dk ? 0.15 : 0); btype = dk ? 4 : 2; mix = 0.18 + 0.22 * g; dirt = 0.5;
       trails = dk ? 0.14 : 0.24; hue = 0.5; stut = 0.3; after = 0.38; linger = 0.45; scope = 'overlay'; look = dk ? 5 : 7;
-      speed = 1.3; tunnel = dk ? 0.5 : 0;
+      speed = 1.3; tunnel = dk ? 0.5 : 0; if (dk) { warp = 0.18; wtype = 1; }
     } else if (t < 192.2) {                           // 10 The muffled bar: frosted glass
-      sec = 10; scene = 2; hyd = [8, 'objects']; blur = 0.6; desat = 0.85; tint = PALE; speed = 0.5;
+      sec = 10; scene = 2; hyd = [8, 'objects']; blur = 0.6; desat = 0.85; tint = PALE; speed = 0.5; sag = 0.45; comp = 0.4;
     } else if (t < bar(105)) {                        // 11 First steps, hardened: Emerald Midnight in neon edges, damage frozen on
       sec = 11; scene = 5; logo = 'orb'; hyd = t >= bar(104) ? [5, 'screen'] : [4, 'screen'];
       bend = 0.28; btype = 2; s.bendT = 192.2; chroma = 0.003; after = 0.32; mix = 0.18; trails = 0.16; hue = 0.5;
+      colz = 0.3; pal = 2;
       if (t >= bar(102)) { scope = 'overlay'; look = 9; }
     } else if (t < bar(113)) {                        // 12 Underwater: Chrome Lagoon, blurred and blue, warping
       sec = 12; scene = 0; hyd = [2, 'screen'];
       blur = 0.45 * (1 - sm(bar(112), bar(113) - 0.15, t)); desat = 0.85 * (1 - 0.5 * sm(bar(112), bar(113), t)); tint = DEEP;
       speed = 0.35; vshift = 0.008 * Math.sin(t * 0.5); bright = 0.85; after = 0.35; linger = 0.75; trails = 0.12; mix = 0.14; dirt = 0.3;
+      warp = 0.35; wtype = 4; slit = 0.3; sdir = 1;
     } else if (t < bar(121)) {                        // 13 Bells alone: Mercury Dawn; the emblem in the sky, rings on the objects
-      sec = 13; scene = 3; logo = 'pixel-sky'; hyd = [6, 'objects']; scope = 'overlay'; look = 4; speed = 0.7;
+      sec = 13; scene = 3; logo = 'pixel-sky'; hyd = [6, 'objects']; scope = 'overlay'; look = 11; speed = 0.7;
       trails = 0.2; hue = 0.7; stut = 0.1; after = 0.28; mix = 0.1; dirt = 0.25;
     } else if (t < 256.2) {                           // 14 Rising: into Golden Hour City through the kaleidoscope
       sec = 14; scene = 1; cut = 11;
@@ -5044,6 +5355,7 @@ function mirrorseaBoot() {
       hyd = t >= bar(123) && t < bar(128) ? [0, 'screen'] : [6, 'objects'];
       speed = 0.8 + 1.4 * rr; scope = 'overlay'; look = 1; trails = 0.16 + 0.08 * rr; hue = 0.5; snow = 0.1 * ai * rr;
       after = 0.28; mix = 0.12 + 0.2 * rr; dirt = 0.3 + 0.4 * rr; bend = 0.25 * rr; btype = 2;
+      feed = 0.22 * rr; fzoom = 0.5; fspin = 0.2 + 0.3 * rr;
       mfade = 1 - 0.92 * sm(bar(128), 255.6, t);      // the pull back: nearly bare
     } else if (t < bar(145)) {                        // 15 The way back: everything
       sec = 15;
@@ -5056,12 +5368,12 @@ function mirrorseaBoot() {
       trails = 0.24; hue = 0.55; stut = 0.3; after = 0.38 - 0.1 * ko; linger = 0.45;
       scope = 'overlay'; look = ko > 0.5 ? 0 : 7; speed = 1.4;
     } else if (t < bar(149)) {                        // 16 Walking out: the first steps again, the bells still ringing
-      sec = 16; scene = 5; hyd = [8, 'objects']; scope = 'overlay'; look = 0; trails = 0.18; hue = 0.55; after = 0.28; bend = 0.1; btype = 2; mix = 0.14;
+      sec = 16; scene = 5; hyd = [8, 'objects']; scope = 'overlay'; look = 0; trails = 0.18; hue = 0.55; after = 0.28; bend = 0.1; btype = 2; mix = 0.14; comp = 0.3;
     } else {                                          // 17 Afterglow: back to Prism Void; the C sinks; out of focus, then black
       sec = 17; scene = 6; cut = 5; logo = t < 300 ? 'glass3d' : 'off'; shapes = t < 300; hyd = [6, 'objects'];
       var ka = sm(301, 305.3, t);
       speed = 0.45; blur = 0.8 * ka; mix = 0.16; dirt = 0.3; mfade = 1 - sm(303.4, 305.3, t); after = 0.32; linger = 0.6; trails = 0.14; hue = 0.5;
-      scope = 'overlay'; look = 3;
+      scope = 'overlay'; look = 3; sag = 0.4 * ka; feed = 0.4; fzoom = -0.4; fspin = 0.1;
     }
     s.sec = sec;
     showReveal(rev, t, now / 1000);
@@ -5075,6 +5387,8 @@ function mirrorseaBoot() {
     BND.level = calm ? 0 : bend; BND.type = btype; IRC.level = ir; IRC.color = irc;
     MIX.amt = mix; MIX.dirt = dirt; MIX.loop = loop;
     TRL.amt = trails; TRL.stut = stut; TRL.hue = hue; AFT.amt = after; AFT.linger = linger;
+    WRP.amt = calm ? 0 : warp; WRP.type = wtype; FBK.amt = feed; FBK.zoom = fzoom; FBK.spin = fspin; SLT.amt = slit; SLT.dir = sdir;
+    SIG.sag = sag; SIG.col = colz; SIG.pal = pal; CMP.amt = comp;
     // the off-beat bass hits work the damage (the straight kick still drives the rings and objects)
     s.offHit = !jump && anyIn(SH.data.off, t0, t);
     // frames repeated at a sixteenth note: draw only the first frame of each slot
@@ -5122,6 +5436,10 @@ function mirrorseaBoot() {
     if (typeof st.bend === 'boolean' && kv.bend == null) kv.bend = st.bend ? 0.35 : 0;
     if (typeof st.ir === 'string' && kv.ir == null) { kv.ir = st.ir === 'nightshot' || st.ir === 'full' ? 1 : 0; if (st.ir === 'full') kv.irc = 1; }
     if (typeof st.sens === 'number' && kv.sens == null) kv.sens = st.sens;
+    if (kv.warp == null) {                            // saved before the video synth stage: those effects off, and Random has moved
+      ['warp', 'feed', 'slit', 'sag', 'tint', 'comp'].forEach(function (id) { kv[id] = 0; });
+      if (st.look === 11) scopeLook = 12;
+    }
     Object.keys(kv).forEach(function (id) { if (id !== 'scene' && typeof kv[id] === 'number') knobSet(id, kv[id]); });
     try { LS.setItem('mirrorsea.scope', scopeShow); LS.setItem('mirrorsea.scopeLook', String(scopeLook)); } catch (e) {}
     showScope();
@@ -5216,7 +5534,7 @@ function mirrorseaBoot() {
     kicks: function () { return kickLog.slice(); }, kickCount: function () { return kickD.count; },
     rings: function () { return { speed: ringSpeed, period: ringPeriod, pos: rings.map(function (g) { return Math.round(g.z - camZ); }) }; },
     hydra: function () { return { loaded: !!hydra, on: hydraOn, msg: $('hydraMsg').textContent, cw: hydraCv.width, ch: hydraCv.height }; },
-    stats: function () { return { gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, punch: Math.round(punch * 100) / 100, turn: Math.round(kickTurn * 100) / 100, low: Math.round(lowLoud * 100) / 100, at: audioEl ? audioEl.currentTime : 0 }; } };
+    stats: function () { return { fx: [WRP.pr, FBK.pr, SLT.pr, SLT.copy, SIG.pr, CMP.pr].map(function (x) { return x ? 1 : 0; }).join(''), gpu: gpuName, sw: softwareGpu, fps: perf.fps, w: rw, h: rh, cw: canvas.width, ch: canvas.height, fbo: useFbo, step: step, ceiling: ceiling, dt: sdt, mode: mode, beatT: lastBeat, snares: snareD.count, hats: hatD.count, bpm: Math.round(60 / bt.P * 10) / 10, conf: Math.round(bt.conf * 100) / 100, locked: bt.locked, punch: Math.round(punch * 100) / 100, turn: Math.round(kickTurn * 100) / 100, low: Math.round(lowLoud * 100) / 100, at: audioEl ? audioEl.currentTime : 0 }; } };
   }
 }
 requestAnimationFrame(function () { setTimeout(mirrorseaBoot, 50); });
