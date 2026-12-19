@@ -2024,7 +2024,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '64';                                    // shown in Info, to check which version is running
+  var BUILD = '65';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2366,6 +2366,7 @@ function mirrorseaBoot() {
     }
     grow(true);                                         // through the artwork, stroke by stroke
     for (i = 0; i < W * H; i++) if (px[i] && !lab[i]) lab[i] = 1;   // any piece no stroke reached
+    shapeStem(px, W, H, lab);
     q = []; for (i = 0; i < W * H; i++) if (lab[i]) q.push(i);
     grow(false);                                        // and out into the space around it
     // the crossbones in four arms, cut where the two bones cross (the narrowest row, in the
@@ -2390,6 +2391,54 @@ function mirrorseaBoot() {
       lab[i] = 5 + (y < cy ? 2 : 0) + (x < cx ? 0 : 1);   // texture rows run bottom to top
     }
     return lab;
+  }
+  // The C's right vertical stroke (part 3) as a straight bar with a matching point at each end:
+  // tip up into the top piece, tip down into the bottom of the curve. Each point starts exactly
+  // where the stroke meets the curve, its tip is centered on the stroke, and both are as tall
+  // as the curve is thick below the stroke. (Rows here run bottom to top.)
+  function shapeStem(px, W, H, lab) {
+    var i, x, y, ys = [], lo = [], hi = [];
+    for (y = 0; y < H; y++) {
+      var a = -1, b = -1;
+      for (x = 0; x < W; x++) if (px[y * W + x] && lab[y * W + x] === 3) { if (a < 0) a = x; b = x; }
+      if (a >= 0) { ys.push(y); lo.push(a); hi.push(b); }
+    }
+    if (ys.length < 10) return;
+    function med(arr) { var c = arr.slice(Math.round(arr.length * 0.3), Math.round(arr.length * 0.7)).sort(function (p, q) { return p - q; }); return c[c.length >> 1]; }
+    var x0 = med(lo), x1 = med(hi), vc = (x0 + x1) / 2, hw = (x1 - x0 + 1) / 2, w = x1 - x0 + 1;
+    var ym = ys[ys.length >> 1], cx = Math.round(vc);
+    function runWidth(y) {                              // width of the artwork run through the stroke's middle
+      if (y < 0 || y >= H || !px[y * W + cx]) return 0;
+      var a = cx, b = cx;
+      while (a > 0 && px[y * W + a - 1]) a--;
+      while (b < W - 1 && px[y * W + b + 1]) b++;
+      return b - a + 1;
+    }
+    var yt = ym, yb = ym;
+    while (yt + 1 < H && runWidth(yt + 1) > 0 && runWidth(yt + 1) <= w + 2) yt++;     // up to where it meets the top piece
+    while (yb - 1 >= 0 && runWidth(yb - 1) > 0 && runWidth(yb - 1) <= w + 2) yb--;    // down to where it meets the curve
+    var top = yt + 0.5, bot = yb - 0.5, yc = yb - 1;
+    while (yc - 1 >= 0 && px[(yc - 1) * W + cx]) yc--;                                 // the bottom of the curve under it
+    var h = Math.max(hw, Math.min(hw * 3, bot - (yc - 0.5)));
+    function inStem(x, y) {
+      var xc = x + 0.5, yy = y + 0.5, d = Math.abs(xc - (vc + 0.5));
+      if (yy >= bot && yy <= top) return xc >= x0 && xc <= x1 + 1;
+      var t = yy > top ? (yy - top) / h : (bot - yy) / h;
+      return t <= 1 && d <= hw * (1 - t);
+    }
+    // the stroke's pixels: the bar and its two points; the rest of what it held goes to its neighbors
+    for (i = 0; i < W * H; i++) {
+      if (!px[i]) continue;
+      x = i % W; y = (i / W) | 0;
+      if (inStem(x, y)) lab[i] = 3; else if (lab[i] === 3) lab[i] = 0;
+    }
+    var qq = [];
+    for (i = 0; i < W * H; i++) if (px[i] && lab[i] && lab[i] !== 3) qq.push(i);
+    for (var k = 0; k < qq.length; k++) {
+      var c = qq[k], ccx = c % W, nb = [ccx > 0 ? c - 1 : -1, ccx < W - 1 ? c + 1 : -1, c >= W ? c - W : -1, c < W * (H - 1) ? c + W : -1];
+      for (var j = 0; j < 4; j++) { var o = nb[j]; if (o >= 0 && px[o] && !lab[o]) { lab[o] = lab[c]; qq.push(o); } }
+    }
+    for (i = 0; i < W * H; i++) if (px[i] && !lab[i]) lab[i] = 1;
   }
   function buildSdf(px, PW, PH, lab) {
     var K = 3, W = PW * K, H = PH * K, x, y, i, k;
