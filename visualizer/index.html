@@ -1736,7 +1736,14 @@ function mirrorseaBoot() {
       skyTop: [0.0, 0.0, 0.03], skyHor: [0.07, 0.05, 0.13], sunCol: [0.7, 0.72, 0.9], sunAz: 0.25, sunEl: 0.04,
       terA: [0.03, 0.03, 0.05], terB: [0.07, 0.07, 0.10], water: [0.0, 0.0, 0.015],
       pilCol: [0.02, 0.02, 0.03], sphTint: [1.0, 1.0, 1.0], aur: [0.6, 0.5, 1.0],
-      A: [7.0, 0.0, 0.0, 0.0], B: [5.0, 1.2, 0.0, 0.06], C: [0.012, 1.0, 0.35], speed: 2.4, D: [1, 1, 1, 0] }
+      A: [7.0, 0.0, 0.0, 0.0], B: [5.0, 1.2, 0.0, 0.06], C: [0.012, 1.0, 0.35], speed: 2.4, D: [1, 1, 1, 0] },
+    // not a landscape: SMPTE color bars, each bar played by a different part of the song (see BARS_GLSL);
+    // the landscape behind it keeps the last scene's look, ready for when the knob turns back
+    { name: 'Color Bars', bars: true,
+      skyTop: [0.0, 0.0, 0.03], skyHor: [0.07, 0.05, 0.13], sunCol: [0.7, 0.72, 0.9], sunAz: 0.25, sunEl: 0.04,
+      terA: [0.03, 0.03, 0.05], terB: [0.07, 0.07, 0.10], water: [0.0, 0.0, 0.015],
+      pilCol: [0.02, 0.02, 0.03], sphTint: [1.0, 1.0, 1.0], aur: [0.6, 0.5, 1.0],
+      A: [7.0, 0.0, 0.0, 0.0], B: [5.0, 1.2, 0.0, 0.06], C: [0.012, 1.0, 0.35], speed: 2.4 }
   ];
   function lin(c) { return c.map(function (v) { return Math.pow(v, 2.2); }); }
   function flat(s) {
@@ -1747,7 +1754,7 @@ function mirrorseaBoot() {
   var sceneIx = 0, P = flat(SCENES[0]), Pfrom = P.slice(), Pto = P.slice(), blend = 1, sceneClock = 0;
   function setScene(i, instant) {
     sceneIx = (i + SCENES.length) % SCENES.length;
-    Pfrom = P.slice(); Pto = flat(SCENES[sceneIx]); blend = instant ? 1 : 0; sceneClock = 0;
+    Pfrom = P.slice(); Pto = SCENES[sceneIx].bars ? P.slice() : flat(SCENES[sceneIx]); blend = instant ? 1 : 0; sceneClock = 0;
     if (instant) P = Pto.slice();
     $('sceneName').textContent = SCENES[sceneIx].name;
     if (onSceneSet) onSceneSet(sceneIx);              // the Scene knobs follow
@@ -1927,11 +1934,93 @@ function mirrorseaBoot() {
     gl.useProgram(scopeProg); gl.uniform1i(SU.uWave, 1); gl.useProgram(prog);
   } catch (e) { scopeProg = null; scopeBroken = true; }
 
+  /* ---------- Color bars ----------
+     SMPTE color bars (the 1970s broadcast test card): seven 75% bars on top, the reversed
+     "castellation" strip under them, and -I, 100% white, +Q and the PLUGE black-level steps
+     along the bottom. Each part is played by a different element of the song:
+       gray: overall loudness   yellow: kick      cyan: hi-hats     green: high mids (vocals, leads)
+       magenta: bass            red: snare        blue: treble      middle strip: low mids (chords, pads)
+       -I, white, +Q: the beat  PLUGE: loudness lifts the blacks   last black block: the waveform
+     Quiet, a bar dims to half; on a hit it blows out toward white. With no music it is the exact
+     test card. It goes through the same Analog TV, Bend and IR knobs as the landscapes. */
+  var BARS_GLSL = [
+    'precision mediump float;',
+    'uniform vec2 uRes;',
+    'uniform vec4 uTop, uTop2, uBot;',                    // gray yellow cyan green | magenta red blue strip | beat, pluge, fade, wave gain
+    'uniform sampler2D uWave; uniform float uHistRow;',
+    'vec3 hit(vec3 c, float v) { return mix(c * v, vec3(1.0), clamp((v - 1.0) * 1.3, 0.0, 0.6)); }',
+    'vec3 topBar(float i) {',
+    '  if (i < 0.5) return hit(vec3(0.75), uTop.x);',
+    '  if (i < 1.5) return hit(vec3(0.75, 0.75, 0.0), uTop.y);',
+    '  if (i < 2.5) return hit(vec3(0.0, 0.75, 0.75), uTop.z);',
+    '  if (i < 3.5) return hit(vec3(0.0, 0.75, 0.0), uTop.w);',
+    '  if (i < 4.5) return hit(vec3(0.75, 0.0, 0.75), uTop2.x);',
+    '  if (i < 5.5) return hit(vec3(0.75, 0.0, 0.0), uTop2.y);',
+    '  return hit(vec3(0.0, 0.0, 0.75), uTop2.z);',
+    '}',
+    'float wv(float u) { return texture2D(uWave, vec2(u, (uHistRow + 0.5) / 64.0)).r * 2.0 - 1.0; }',
+    'void main() {',
+    '  vec2 uv = gl_FragCoord.xy / uRes;',
+    '  float x = uv.x * 7.0, y = 1.0 - uv.y, i = floor(x), bk = 0.04;',
+    '  vec3 c;',
+    '  if (y < 0.67) c = topBar(i);',
+    '  else if (y < 0.75) {',
+    '    if (mod(i, 2.0) > 0.5) c = vec3(bk);',
+    '    else c = hit(i < 0.5 ? vec3(0.0, 0.0, 0.75) : i < 2.5 ? vec3(0.75, 0.0, 0.75) : i < 4.5 ? vec3(0.0, 0.75, 0.75) : vec3(0.75), uTop2.w);',
+    '  } else {',
+    '    float bw = 0.55 + 0.55 * uBot.x, iq = 0.7 + 1.1 * uBot.x, lift = uBot.y * 0.07;',
+    '    if (x < 1.25) c = vec3(0.0, 0.13, 0.29) * iq;',
+    '    else if (x < 2.5) c = hit(vec3(1.0), bw);',
+    '    else if (x < 3.75) c = vec3(0.196, 0.0, 0.416) * iq;',
+    '    else if (x < 5.0) c = vec3(bk);',
+    '    else if (x < 5.0 + 1.0 / 3.0) c = vec3(0.0 + lift);',
+    '    else if (x < 5.0 + 2.0 / 3.0) c = vec3(bk);',
+    '    else if (x < 6.0) c = vec3(0.08 + lift);',
+    '    else {',                                         // a little waveform monitor in the last black block
+    '      float u = x - 6.0, du = 7.0 / uRes.x;',
+    '      float y0 = 0.875 - clamp(wv(u) * uBot.w, -1.0, 1.0) * 0.1, y1 = 0.875 - clamp(wv(u + du) * uBot.w, -1.0, 1.0) * 0.1;',
+    '      float d = max(0.0, max(y - max(y0, y1), min(y0, y1) - y)) * uRes.y;',
+    '      float edge = smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.94, u);',
+    '      c = vec3(bk) + vec3(0.75, 0.95, 0.8) * exp(-d * d * 0.6) * edge;',
+    '    }',
+    '  }',
+    '  gl_FragColor = vec4(c, uBot.z);',
+    '}'
+  ].join('\n');
+  var barsProg = null, BU = {};
+  try {
+    barsProg = gl.createProgram();
+    gl.attachShader(barsProg, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(barsProg, compile(gl.FRAGMENT_SHADER, BARS_GLSL));
+    gl.bindAttribLocation(barsProg, loc, 'p');
+    gl.linkProgram(barsProg);
+    if (!gl.getProgramParameter(barsProg, gl.LINK_STATUS)) throw new Error('bars link failed');
+    ['uRes', 'uTop', 'uTop2', 'uBot', 'uWave', 'uHistRow'].forEach(function (n) { BU[n] = gl.getUniformLocation(barsProg, n); });
+    gl.useProgram(barsProg); gl.uniform1i(BU.uWave, 1); gl.useProgram(prog);
+  } catch (e) { barsProg = null; }
+  // each bar's level: fast up, slower down, like a meter
+  var BARS = { amt: 0, lv: [1, 1, 1, 1, 1, 1, 1, 1, 0, 0] };
+  function barsStep(dt) {
+    var want = SCENES[sceneIx].bars && barsProg ? 1 : 0;
+    BARS.amt = want ? Math.min(1, BARS.amt + dt * 2.5) : Math.max(0, BARS.amt - dt * 2.5);
+    if (BARS.amt <= 0) return;
+    // the bands rest around 0.25 and reach 1; drum hits are sharp envelopes that peak around 0.6
+    var on = live(), g = Math.min(1.6, sens);
+    function bd(v) { return Math.max(0, (v - 0.22) / 0.78) * g; }
+    var loud = (bd(band4[0]) + bd(band4[1]) + bd(band4[2]) + bd(band4[3])) * 0.3;
+    var s = [loud, kickD.env * 1.7, hatD.env * 1.6, bd(band4[2]), bd(band4[0]), snareD.env * 1.6, bd(band4[3]), bd(band4[1])];
+    for (var i = 0; i < 10; i++) {
+      // the drums (yellow, cyan, red) can blow out to white; the steadier bands only just touch it
+      var t = i < 8 ? (on ? 0.45 + (i === 1 || i === 2 || i === 5 ? 0.9 : 0.68) * Math.min(1, s[i]) : 1) : i === 8 ? (on ? beatEnv : 0.82) : (on ? Math.min(1, loud) : 0);
+      BARS.lv[i] += (t - BARS.lv[i]) * Math.min(1, dt * (t > BARS.lv[i] ? 30 : 6));
+    }
+  }
+
   /* ---------- Analog TV ----------
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '62';                                    // shown in Info, to check which version is running
+  var BUILD = '63';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -3375,8 +3464,22 @@ function mirrorseaBoot() {
     var checkDraw = framesDrawn <= 4;                 // the first frames: did the device draw it?
     bindCaus();
     if (checkDraw) while (gl.getError()) {}
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    barsStep(dt);
+    if (BARS.amt < 1) gl.drawArrays(gl.TRIANGLES, 0, 3);   // the landscape (not needed behind the full color bars)
     if (checkDraw && gl.getError() === gl.INVALID_OPERATION) { stepDown('This device could not draw this version of the graphics.'); return; }
+    if (BARS.amt > 0) {
+      var L = BARS.lv, fade = BARS.amt * BARS.amt * (3 - 2 * BARS.amt);
+      gl.useProgram(barsProg);
+      gl.uniform2f(BU.uRes, rw, rh);
+      gl.uniform1f(BU.uHistRow, histRow);
+      gl.uniform4f(BU.uTop, L[0], L[1], L[2], L[3]);
+      gl.uniform4f(BU.uTop2, L[4], L[5], L[6], L[7]);
+      gl.uniform4f(BU.uBot, L[8], L[9], fade, Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08))));
+      if (fade < 1) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+      gl.useProgram(prog);
+    }
     if (scopeOn) {
       gl.useProgram(scopeProg);
       gl.uniform2f(SU.uRes, rw, rh);
