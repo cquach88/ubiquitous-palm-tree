@@ -174,7 +174,7 @@ button[hidden], .filebtn[hidden] { display: none; }
 /* knobs: turn by dragging up or down (or sideways), the mouse wheel, or the arrow keys;
    double-click a knob to set it back to where it started */
 .knobs { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 4px; }
-#knobs { display: grid; grid-template-columns: repeat(7, 1fr); justify-items: center; gap: 8px 4px; }
+#knobs { display: grid; grid-template-columns: repeat(8, 1fr); justify-items: center; gap: 8px 4px; }
 .knob { flex: 0 0 64px; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
 .kdial { width: 52px; height: 52px; border-radius: 50%; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
 .kdial:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -2025,7 +2025,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '67';                                    // shown in Info, to check which version is running
+  var BUILD = '68';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2414,6 +2414,102 @@ function mirrorseaBoot() {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, hydTex);
     return TRL.tex[2];
+  }
+
+  /* ---------- Afterimage ----------
+     What lingers after a bright image is gone. A slowly adapting copy of the picture (the eye,
+     or a camera tube's target) is kept; wherever something bright has moved away, its ghost
+     shows in the complementary color and fades. And each kick burns the frame in, a little
+     displaced as if the eye had jumped, which then shows as an inverted flash fading away in
+     hard steps. Knobs: Afterimage (how strong; 0 is off) and Linger (how long). Stored as one
+     ping-pong pair: the adapted picture in RGB, the burned-in frame's brightness in alpha. */
+  var AFT = { amt: 0, linger: 0.45, prog: null, cprog: null, U: {}, CU: {}, tex: [], fb: [], w: 0, h: 0, cur: 0, fresh: true,
+              since: 9, burn: [0, 0, 1], frame: 0 };
+  try {
+    if (!useFbo) throw new Error('no offscreen drawing');
+    var AH = 'precision mediump float;\nuniform sampler2D uA, uB;\nuniform vec2 uRes;\n' +
+      'float lu(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n' +
+      'float ah(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n';
+    function mkAProg(fs) {
+      var pr = gl.createProgram();
+      gl.attachShader(pr, compile(gl.VERTEX_SHADER, 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }'));
+      gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, fs));
+      gl.bindAttribLocation(pr, loc, 'p'); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('afterimage link failed');
+      return pr;
+    }
+    // adapt: ease toward the picture (with dither, so 8-bit steps never leave a ghost stuck);
+    // on a burn, stamp the displaced frame's brightness into alpha
+    AFT.prog = mkAProg(AH + [
+      'uniform vec4 uP;',                                // rate, burn (1 = stamp now), seed, fresh
+      'uniform vec3 uBurn;',                             // offset x, y, scale
+      'void main() {',
+      '  vec2 uv = gl_FragCoord.xy / uRes;',
+      '  vec3 a = texture2D(uA, uv).rgb;',
+      '  vec4 o = texture2D(uB, uv);',
+      '  vec3 rgb = uP.w > 0.5 ? a : mix(o.rgb, a, uP.x) + (ah(gl_FragCoord.xy + uP.z) - 0.5) / 255.0;',
+      '  float bt = o.a;',
+      '  if (uP.y > 0.5) { vec2 q = (uv - 0.5) * uBurn.z + 0.5 + uBurn.xy; bt = lu(texture2D(uA, q).rgb) * step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0); }',
+      '  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), uP.w > 0.5 ? 0.0 : bt);',
+      '}'
+    ].join('\n'));
+    // show: complementary ghosts of what has gone, and the burned-in frame as a difference flash
+    AFT.cprog = mkAProg(AH + [
+      'uniform vec2 uK;',                                // ghost strength, burn flash strength (already stepped)
+      'void main() {',
+      '  vec2 uv = gl_FragCoord.xy / uRes;',
+      '  vec3 a = texture2D(uA, uv).rgb;',
+      '  vec4 o = texture2D(uB, uv);',
+      '  vec3 g = max(o.rgb - a, 0.0);',                 // what was here and has gone
+      '  float hi = max(g.r, max(g.g, g.b)), lo = min(g.r, min(g.g, g.b));',
+      '  vec3 comp = vec3(hi + lo) - g;',                // the same lightness, the opposite hue
+      '  comp = mix(comp, vec3(lu(comp)) * vec3(0.7, 1.0, 1.3), step(hi - lo, 0.04));',   // gray ghosts go a cool cyan
+      '  vec3 c = a + comp * uK.x * 1.8;',
+      '  c = abs(c - o.a * uK.y * vec3(1.0, 0.9, 1.1));',   // the burn-in: a negative where it is brighter than now
+      '  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);',
+      '}'
+    ].join('\n'));
+    ['uA', 'uB', 'uRes', 'uP', 'uBurn'].forEach(function (n) { AFT.U[n] = gl.getUniformLocation(AFT.prog, n); });
+    ['uA', 'uB', 'uRes', 'uK'].forEach(function (n) { AFT.CU[n] = gl.getUniformLocation(AFT.cprog, n); });
+    [[AFT.prog, AFT.U], [AFT.cprog, AFT.CU]].forEach(function (pu) { gl.useProgram(pu[0]); gl.uniform1i(pu[1].uA, 6); gl.uniform1i(pu[1].uB, 7); });
+    gl.useProgram(prog);
+  } catch (e) { AFT.prog = null; }
+  var aftOut = [], aftOutFb = [];
+  function afterPass(src, dt, kick) {
+    if (!AFT.prog || AFT.amt < 0.005) { AFT.fresh = true; return src; }
+    if (AFT.w !== rw || AFT.h !== rh) {
+      AFT.w = rw; AFT.h = rh; AFT.fresh = true;
+      if (!rtMake(2, rw, rh, AFT.tex, AFT.fb) || !rtMake(1, rw, rh, aftOut, aftOutFb)) { AFT.prog = null; return src; }
+    }
+    var lin = 0.25 + 2.75 * AFT.linger * AFT.linger;    // seconds
+    AFT.since += dt;
+    var burn = kick && AFT.since > 0.25 && !calm;
+    if (burn) {
+      AFT.since = 0;
+      AFT.burn = [(Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.05, 0.94 + Math.random() * 0.08];
+    }
+    AFT.frame++;
+    gl.viewport(0, 0, rw, rh);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, src);
+    var from = AFT.cur, to = 1 - AFT.cur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, AFT.fb[to]);
+    gl.useProgram(AFT.prog);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, AFT.tex[from]);
+    gl.uniform2f(AFT.U.uRes, rw, rh);
+    gl.uniform4f(AFT.U.uP, 1 - Math.exp(-dt / (lin * 0.5)), burn ? 1 : 0, (AFT.frame % 251) * 3.7, AFT.fresh ? 1 : 0);
+    gl.uniform3f(AFT.U.uBurn, AFT.burn[0], AFT.burn[1], AFT.burn[2]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    AFT.cur = to; AFT.fresh = false;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aftOutFb[0]);
+    gl.useProgram(AFT.cprog);
+    gl.bindTexture(gl.TEXTURE_2D, AFT.tex[to]);
+    gl.uniform2f(AFT.CU.uRes, rw, rh);
+    var fade = Math.exp(-AFT.since / (lin * 0.6));
+    fade = Math.floor(fade * 6) / 6;                     // fading in hard steps
+    gl.uniform2f(AFT.CU.uK, AFT.amt, fade * Math.min(1, AFT.amt * 1.3) * 0.9);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, hydTex);
+    return aftOut[0];
   }
 
   gl.enableVertexAttribArray(loc);
@@ -3822,7 +3918,7 @@ function mirrorseaBoot() {
       gl.useProgram(prog);
     }
     if (useFbo) {
-      var shown = trailsPass(mixPass(dt, ringHit, time), dt, ringHit);
+      var shown = afterPass(trailsPass(mixPass(dt, ringHit, time), dt, ringHit), dt, ringHit);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.useProgram(post);
@@ -4425,6 +4521,7 @@ function mirrorseaBoot() {
     else if (e.key === 't' || e.key === 'T') knobFlip('analog');
     else if (e.key === 'd' || e.key === 'D') knobFlip('mix');
     else if (e.key === 'g' || e.key === 'G') knobFlip('trails');
+    else if (e.key === 'a' || e.key === 'A') knobFlip('after');
     else if (e.key === 'k' || e.key === 'K') togglePulse();
     else if (e.key === 'l' || e.key === 'L') setLogo(LOGO_MODES[(LOGO_MODES.indexOf(logoMode) + 1) % LOGO_MODES.length]);
     else if (e.key === 'r' || e.key === 'R') setRidges(!ridgeOn);
@@ -4520,7 +4617,10 @@ function mirrorseaBoot() {
     { id: 'stutter', name: 'Trail stutter', short: 'Stutter', min: 0, max: 1, step: 0.01, def: 0.35,
       fmt: function (v) { return v < 0.02 ? 'Smooth' : pct(v); }, set: function (v) { TRL.stut = v; } },
     { id: 'rainbow', name: 'Trail rainbow', short: 'Rainbow', min: 0, max: 1, step: 0.01, def: 0.5,
-      fmt: function (v) { return v < 0.02 ? 'Own colors' : pct(v); }, set: function (v) { TRL.hue = v; } }
+      fmt: function (v) { return v < 0.02 ? 'Own colors' : pct(v); }, set: function (v) { TRL.hue = v; } },
+    { id: 'after', name: 'Afterimage', short: 'Afterimage', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct, set: function (v) { AFT.amt = v; } },
+    { id: 'linger', name: 'Afterimage linger', short: 'Linger', min: 0, max: 1, step: 0.01, def: 0.45,
+      fmt: function (v) { return (0.25 + 2.75 * v * v).toFixed(1) + ' s'; }, set: function (v) { AFT.linger = v; } }
   ];
   function knobText(k, v) { return k.labels ? k.labels[Math.round(v)] : k.fmt ? k.fmt(v) : String(v); }
   function knobShow(id, v) {
@@ -4640,7 +4740,7 @@ function mirrorseaBoot() {
     });
     KNOB_SPECS.forEach(function (k) { mountKnob(k.id, $('knobs'), false); knobShow(k.id, k.v); });
     onSceneSet = function (i) { knobShow('scene', i); };
-    ['scene', 'bend', 'mix', 'trails'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
+    ['scene', 'bend', 'mix', 'trails', 'after'].forEach(function (id) { mountKnob(id, $('vKnobs'), true); knobShow(id, KN[id].v); });
   })();
 
   /* ---------- Presets ---------- */
