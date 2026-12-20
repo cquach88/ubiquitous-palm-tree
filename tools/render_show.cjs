@@ -102,7 +102,10 @@ function inject() {
   R.grab = (w, h, q) => {
     if (!R.cv) { R.cv = document.createElement('canvas'); R.cv.width = w; R.cv.height = h; R.cx = R.cv.getContext('2d'); }
     const hv = document.getElementById('hydraView');
-    R.cx.drawImage(hv && hv.classList.contains('on') ? hv : document.getElementById('view'), 0, 0, w, h);
+    // a frame the show holds is not drawn again, so the canvas has nothing new to give: keep the last picture
+    const sh = window.__lostShow;
+    if (!(sh && sh.on && sh.hold && R.had)) R.cx.drawImage(hv && hv.classList.contains('on') ? hv : document.getElementById('view'), 0, 0, w, h);
+    R.had = true;
     return R.cv.toDataURL('image/jpeg', q);
   };
 }
