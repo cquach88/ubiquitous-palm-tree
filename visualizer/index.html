@@ -1578,7 +1578,7 @@ vec3 irLook(vec3 c, vec2 uv) {
 //   uShC = tint for the desaturated picture (rgb), a lone scanline on black
 //   uShD = time, vertical slip, overall brightness, (unused)
 //   uShE = solarize, colour cycling, chroma bleed, tracking error
-//   uShF = rainbow interference, negative, the three colours drifting apart, (unused)
+//   uShF = rainbow interference, negative, the three colours drifting apart, extra saturation
 uniform float uShOn;
 uniform vec4 uShA, uShB, uShC, uShD, uShE, uShF;
 vec3 shHue(vec3 c, float a) {                        // turn a colour around the grey axis
@@ -1638,6 +1638,7 @@ vec3 showLook(vec3 c, vec2 uv) {
     c += (shPrism(ph * 0.25) - 0.5) * uShF.x * 0.7 * smoothstep(0.12, 0.6, lum);
   }
   if (uShF.y > 0.005) c = mix(c, 1.0 - clamp(c, 0.0, 1.0), uShF.y);               // the negative
+  if (uShF.w > 0.005) c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.0 + uShF.w);   // the colour turned up
   if (uShB.x > 0.005) {
     float sn = rHash(floor(fc / 1.5) + vec2(fract(T * 7.3) * 517.0, fract(T * 3.1) * 211.0));
     c = mix(c, vec3(sn * 0.85), uShB.x * 0.85);
@@ -5197,7 +5198,7 @@ function mirrorseaBoot() {
   var SH = { on: false, want: true, data: null, loading: false, snap: null,
              ctLast: -1, ctAt: 0, tPrev: -1, t: 0, sec: -1, hold: false, slot: -1, offHit: false,
              sceneCur: -1, blendT: 5, bars: false, hydKey: null, bendT: -1, rev: false,
-             ver: 'b75', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0], cam: null, heave: 1, scopeHue: null, bellAmt: 0, bellSeed: 0, bellE: 0, bellIx: 0, burstE: 0 };
+             ver: 'b75', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], cam: null, heave: 1, scopeHue: null, bellAmt: 0, bellSeed: 0, bellE: 0, bellIx: 0, burstE: 0 };
   try { if (LS.getItem('mirrorsea.lostShow') === 'off') SH.want = false; } catch (e) {}
   var SHOW_CUTS = { b75: planB75, b74: planRecut, b73: planB73 };
   try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut2'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
@@ -5649,10 +5650,10 @@ function mirrorseaBoot() {
         WIDE = { y: 3.4, pitch: 0.0, focal: 0.85, cDist: 30, cY: 6, drift: 0.6 },
         SKIM = { y: 0.75, yaw: 0.36, pitch: 0.09, focal: 1.2, cDist: 15, cY: 4.2, drift: 0.5 };
     q.cam = null; q.camT = 0; q.heave = 1; q.bell = 1.4; q.scopeHue = null; q.burst = 0;
-    q.sol = 0; q.cyc = 0; q.bleed = 0.25; q.track = 0; q.intf = 0; q.inv = 0; q.drift = 0; q.hitSol = 0; q.hitInv = 0;
+    q.sol = 0; q.cyc = 0; q.bleed = 0.25; q.track = 0; q.intf = 0; q.inv = 0; q.drift = 0; q.hitSol = 0; q.hitInv = 0; q.sat = 0.3;
     switch (q.sec) {
     case 1:                                           // the opening, as it was; the tape is not quite steady
-      q.cam = shot({ y: 3.2, pitch: 0.02, focal: 0.85, cDist: 70, cY: 6 }); q.bleed = 0; q.track = 0.3 * sm(14, 30, t);
+      q.cam = shot({ y: 3.2, pitch: 0.02, focal: 0.85, cDist: 70, cY: 6 }); q.bleed = 0; q.sat = 0; q.track = 0.3 * sm(14, 30, t);
       break;
     case 2:                                           // colour arrives all at once at the drop, and settles
       d = t - V.song.drop; k = sm(bar(17), bar(25), t);
@@ -5721,19 +5722,19 @@ function mirrorseaBoot() {
       var dk = bn >= 89 && bn < 92;
       q.heave = 1 + 0.9 * g; q.burst = 0.35; q.bell = 2; q.bleed = 0.6; q.drift = 0.25;
       q.track = 0.2;
-      if (dk) { q.sol = 0.45; q.warp = 0.3; q.cyc = 0.4; q.drift = 0.5; break; }   // the liquid bars
+      if (dk) { q.drift = 0.4; q.sat = 0.5; break; }   // the liquid bars, as they were
       q.cam = shot([LOOM, SIDE, WIDE][Math.floor((bn - 81) / 2) % 3]);
       q.intf = 0.15 + 0.25 * g; q.cyc = 0.3 * be;
       if (bn >= 85 && bn < 89) { q.colz = 0.15 + 0.15 * g; q.pal = 0; q.scope = 'overlay'; q.look = 0; }
       if (bn >= 92) { q.scene = 6; q.cut = 5; q.colz = 0.3 * g; q.pal = 1; q.hitInv = 0.9; q.slit = 0.3; q.sdir = 0; }
       break;
-    case 10: q.bleed = 0.8; break;
+    case 10: q.bleed = 0.8; q.sat = 0; break;
     case 11:                                          // hardened: from above, then down beside the C
       q.cam = shot(bn < 101 ? { y: 13, pitch: -0.75, focal: 1.0, drift: 0.3 } : { y: 1.0, yaw: 0.3, pitch: 0.1, focal: 1.2, cDist: 13, cY: 4.6, drift: 0.5 });
       q.track = 0.6; q.bleed = 0.6; q.cyc = 0.3; q.drift = 0.3; q.intf = 0.3;
       if (bn >= 103) { q.colz = 0.45; q.pal = 3; }
       break;
-    case 12: q.bleed = 0; break;                      // underwater: as it was
+    case 12: q.bleed = 0; q.sat = 0; break;           // underwater: as it was
     case 13: q.cyc = 0.3 * be; q.bleed = 0.4; break;   // each bell turns the colours a little
     case 14:
       r = sm(bar(121), bar(128), t);
@@ -5742,18 +5743,18 @@ function mirrorseaBoot() {
     case 15:                                          // the way back: everything, changing every two bars
       ph = Math.floor((bn - 129) / 2);
       q.heave = 1 + 0.7 * g; q.burst = 0.4; q.bell = 2.2; q.bleed = 0.6; q.drift = 0.2;
-      q.track = 0.2; q.intf = 0.15 + 0.25 * g;
+      q.track = 0.2; q.intf = 0.15 + 0.25 * g; q.sat = 0.5;
       if (ph === 0) { q.scene = 1; q.cam = shot(CLOSE); q.feed = 0.2; q.fzoom = 0.4; q.colz = 0.12; q.pal = 0; }
-      else if (ph === 1) { q.scene = 1; q.cam = shot(LOOM); q.sol = 0.15 + 0.3 * g; q.hitInv = 0.9; }
-      else if (ph === 2) { q.scene = 6; q.cut = 3; q.cam = shot(WIDE); q.cyc = 0.35; q.feed = 0.35; q.fzoom = 0.4; q.fspin = 0.4; }
+      else if (ph === 1) { q.scene = 1; q.cam = shot(LOOM); q.hitSol = 0.6; q.hitInv = 0.9; }
+      else if (ph === 2) { q.scene = 6; q.cut = 3; q.cam = shot(SIDE); q.cyc = 0.2; q.feed = 0.25; q.fzoom = 0.4; q.fspin = 0.4; }
       else if (ph === 3) { q.scene = 6; q.cut = 3; q.hyd = [0, 'screen']; q.sol = 0.3; q.warp = 0.2; q.wtype = 0; }
       else if (ph < 6) { q.colz = bn % 2 ? 0.4 : 0; q.pal = 1; q.slit = 0.4; q.sdir = 1; q.hitSol = 0.5; }   // the pixel bars, as they were, hotter
       else {                                          // the last four bars: the glass, close, in every colour there is
         k = sm(bar(141), bar(145), t);
         q.scene = 6; q.cut = 2; q.logo = 'glass3d'; q.hyd = [8, 'objects']; q.bell = 2.6;
         q.cam = shot({ y: 2.0, pitch: 0.12, focal: 1.1, cDist: mixn(13, 9, k), cY: 5.2, drift: 0.3 });
-        q.cyc = 0.4; q.feed = 0.4; q.fzoom = 0.5; q.fspin = 0.3; q.trails = 0.4; q.hue = 0.7; q.flash = Math.max(q.flash, 0.1 * kk);
-        q.colz = 0.3 * k; q.pal = 0; q.intf = 0.4; q.bright = 1 + 0.2 * k;
+        q.cyc = 0.25; q.feed = 0.25; q.fzoom = 0.5; q.fspin = 0.3; q.trails = 0.3; q.hue = 0.7; q.flash = Math.max(q.flash, 0.08 * kk);
+        q.intf = 0.3; q.sat = 0.6;
       }
       break;
     case 16:                                          // walking out: the C goes back into the distance
@@ -5821,7 +5822,7 @@ function mirrorseaBoot() {
     s.pA = [q.blur, q.desat, q.bright, q.chroma]; s.pB = [q.snow, q.pix, q.tunnel, q.flash]; s.pC = [q.tint[0], q.tint[1], q.tint[2], q.scan]; s.pD = [q.vshift, q.mfade];
     var hb = calm ? 0 : s.burstE;                     // the off-beat hits can also flip the colours for an instant
     s.pE = [Math.min(1, (q.sol || 0) + (q.hitSol || 0) * hb), q.cyc || 0, q.bleed || 0, calm ? 0 : (q.track || 0)];
-    s.pF = [q.intf || 0, Math.min(1, (q.inv || 0) + (q.hitInv || 0) * hb), q.drift || 0];
+    s.pF = [q.intf || 0, Math.min(1, (q.inv || 0) + (hb > 0.5 ? q.hitInv || 0 : 0)), q.drift || 0, q.sat || 0];   // (the negative snaps on and off; faded, it is only grey)
   }
   function showUniforms() {
     gl.uniform1f(PU.uShOn, SH.on ? 1 : 0);
@@ -5832,7 +5833,7 @@ function mirrorseaBoot() {
     gl.uniform4f(PU.uShC, s.pC[0], s.pC[1], s.pC[2], s.pC[3]);
     gl.uniform4f(PU.uShD, time, s.pD[0], s.pD[1], 0);
     gl.uniform4f(PU.uShE, s.pE[0], s.pE[1], s.pE[2], s.pE[3]);
-    gl.uniform4f(PU.uShF, s.pF[0], s.pF[1], s.pF[2], 0);
+    gl.uniform4f(PU.uShF, s.pF[0], s.pF[1], s.pF[2], s.pF[3]);
   }
 
   /* ---------- Presets ---------- */
