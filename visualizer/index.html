@@ -515,7 +515,7 @@ uniform float uHydFacet;        // 1: strobe (each facet of an object shows one 
 uniform vec4 uBell;             // the Lost show's light on the glass: a bell's strength, where it lands (new with each bell), a steady glow in the C
 
 const float FAR = 150.0;
-const float SL = 22.0;
+const float SL = 19.0;
 
 float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 float hash2(vec2 p) {
@@ -702,6 +702,7 @@ vec3 sky(vec3 rd) {
 
 vec4 sphereAt(float id) {
   float h1 = hash1(id * 1.37 + 3.1), h2 = hash1(id * 7.13 + 1.7);
+  float h3 = hash1(id * 3.71 + 9.2), h4 = hash1(id * 5.93 + 4.4);   // height and place along the row, each its own draw
   float k = mod(id, 3.0);
   // each orb follows one frequency range (by its place in the row) with a slow, eased
   // swell; positions drift gently...
@@ -709,18 +710,22 @@ vec4 sphereAt(float id) {
   float bl = bi < 0.5 ? uOrbLv.x : bi < 1.5 ? uOrbLv.z : bi < 2.5 ? uOrbLv.y : uOrbLv.w;
   // ...and the kick drum (only the kick, never the bass line) moves them: each kick throws
   // them up and swells them, and they settle back smoothly (a punch, never a shake)
-  float r = (0.8 + 0.9 * h1) * uB.y * (0.8 + 0.2 * bl + 0.35 * uKick.x);
+  float rb = (0.8 + 0.9 * h1) * uB.y;
+  float r = rb * (0.8 + 0.2 * bl + 0.35 * uKick.x);
   float bob = 0.35 * sin(uTime * 0.7 + id * 2.1) + uKick.x * (0.9 + 1.1 * h2);
-  float x = 7.6 + 2.5 * h2;
-  float y = r + 0.5 + 1.5 * h1 + bob;
+  // the two outer rows: anywhere from close beside the path to out by the hills, most of
+  // them low over the water and a few well up in the air
+  float x = 6.0 + 4.5 * h2;
+  float y = r + 0.5 + 5.0 * h3 * h3 + bob;
   if (k < 0.5) x = -x;
   else if (k > 1.5) {
-    // the middle lane sits a little off center, left and right in turn, far enough out
-    // (by its own size) to pass beside the 3D C; nothing moves out of the C's way
-    float rb = (0.8 + 0.9 * h1) * uB.y;
-    x = (mod(id, 6.0) > 3.0 ? -1.0 : 1.0) * (3.2 + 1.1 * rb + 0.7 * h2); y = r + 3.4 + 2.2 * h1 + bob;
+    // the inner row sits a little off center, left and right in turn, far enough out (by
+    // its own size) to pass beside the 3D C, at any height from the water to above the C;
+    // nothing moves out of the C's way
+    x = (mod(id, 6.0) > 3.0 ? -1.0 : 1.0) * (3.4 + 1.1 * rb + 2.0 * h2); y = r + 1.6 + 5.8 * h3 + bob;
   }
-  return vec4(x, y, (id + 0.5) * SL, r);
+  // and no even spacing along the row: each sits somewhere in the middle half of its stretch
+  return vec4(x, y, (id + 0.25 + 0.5 * h4) * SL, r);
 }
 vec4 nearSphere(vec3 p) {
   float fi = floor(p.z / SL);
@@ -787,7 +792,10 @@ float sdOrb(vec3 p, vec4 s) {
 }
 float sdSpheres(vec3 p) {
   if (uB.y < 0.01) return 1e5;
-  return sdOrb(p, nearSphere(p));
+  // only this stretch of the row and the nearer neighbor are measured, so never report more
+  // than the sure distance to the next object beyond them (a ray must not step over it)
+  float f = fract(p.z / SL);
+  return min(sdOrb(p, nearSphere(p)), (f > 0.5 ? f + 0.25 : 1.25 - f) * SL - 3.6 * uB.y);
 }
 
 // The 3D C: the emblem inflated into a rounded, domed solid (every stroke curves like the
@@ -2184,7 +2192,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '77';                                    // shown in Info, to check which version is running
+  var BUILD = '78';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
