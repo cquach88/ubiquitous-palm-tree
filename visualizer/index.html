@@ -515,7 +515,7 @@ uniform float uHydFacet;        // 1: strobe (each facet of an object shows one 
 uniform vec4 uBell;             // the Lost show's light on the glass: a bell's strength, where it lands (new with each bell), a steady glow in the C
 
 const float FAR = 150.0;
-const float SL = 28.0;
+const float SL = 22.0;
 
 float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 float hash2(vec2 p) {
@@ -715,9 +715,10 @@ vec4 sphereAt(float id) {
   float y = r + 0.5 + 1.5 * h1 + bob;
   if (k < 0.5) x = -x;
   else if (k > 1.5) {
-    x = (h2 - 0.5) * 2.4; y = r + 6.6 + 1.2 * h1 + bob;
-    // overhead orbs float up and over the 3D C as it passes beneath them
-    y += 10.0 * uOrbC.x * (1.0 - smoothstep(5.0, 11.0, abs((id + 0.5) * SL - (uCamZ + uOrbC.z))));
+    // the middle lane sits a little off center, left and right in turn, far enough out
+    // (by its own size) to pass beside the 3D C; nothing moves out of the C's way
+    float rb = (0.8 + 0.9 * h1) * uB.y;
+    x = (mod(id, 6.0) > 3.0 ? -1.0 : 1.0) * (3.2 + 1.1 * rb + 0.7 * h2); y = r + 3.4 + 2.2 * h1 + bob;
   }
   return vec4(x, y, (id + 0.5) * SL, r);
 }
@@ -2183,7 +2184,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '76';                                    // shown in Info, to check which version is running
+  var BUILD = '77';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
