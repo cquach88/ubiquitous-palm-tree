@@ -148,6 +148,10 @@ button:focus-visible, .filebtn:focus-within, input:focus-visible {
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 button.primary:hover { background: #93f7df; }
 button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.showpick { gap: 8px; cursor: default; }
+.showpick.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.showpick select { font: inherit; color: var(--ink); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; min-height: 30px; max-width: 46vw; }
+.showpick select option, #vSel option { color: #111; background: #fff; }
 button[hidden], .filebtn[hidden] { display: none; }
 .filebtn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .row.small button { min-height: 38px; font-size: 14px; }
@@ -335,6 +339,9 @@ body.visitor #vDock > * { pointer-events: auto; }
 #vDock.showing #vKnobs { display: none; }
 #vShow { font: inherit; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.8); background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.22); border-radius: 999px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
 #vShow:hover, #vShow:focus-visible { color: #fff; border-color: rgba(255,255,255,.5); }
+#vSel { font: inherit; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.8); background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.22); border-radius: 999px; padding: 7px 8px; cursor: pointer; }
+#vSel:hover, #vSel:focus-visible { color: #fff; border-color: rgba(255,255,255,.5); }
+#vSel[hidden] { display: none; }
 #knobs.showing { opacity: .45; }
 #vDock input[type=range] { width: 110px; }
 @media (max-width: 520px) { .vCtl input[type=range] { width: 90px; } .vCtl { flex-wrap: wrap; justify-content: flex-end; } .vCtl > button { flex: none; } }
@@ -362,7 +369,9 @@ body.visitor #vDock > * { pointer-events: auto; }
         <input id="fileInput" type="file" accept="audio/*">
       </label>
       <button id="demoBtn" type="button">Demo: Lost</button>
-      <button id="showBtn" type="button" title="A directed version of the visuals that plays with Lost">Lost show: On</button>
+      <label class="filebtn showpick" id="showPick" title="A directed version of the visuals that plays with Lost. Pick which build of it to play, or switch it off.">Lost show
+        <select id="showSel" aria-label="Lost show build"><option value="b84">Build 84 (latest)</option><option value="b83">Build 83</option><option value="b82">Build 82</option><option value="b80">Build 81</option><option value="b76">Build 79</option><option value="b75">Build 75</option><option value="b74">Build 74</option><option value="b73">Build 73</option><option value="off">Off</option></select>
+      </label>
     </div>
     <div class="transport" id="transport" hidden>
       <button id="playBtn" type="button" aria-label="Pause">Pause</button>
@@ -462,6 +471,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 or Esc turns Hydra off; ` shows or
     </div>
     <div class="vCtl">
       <button id="vShow" type="button" aria-pressed="true" title="The Lost video, or the knobs">Show: On</button>
+      <select id="vSel" aria-label="Which build of the Lost video" title="Which build of the Lost video"><option value="b84">Build 84</option><option value="b83">Build 83</option><option value="b82">Build 82</option><option value="b80">Build 81</option><option value="b76">Build 79</option><option value="b75">Build 75</option><option value="b74">Build 74</option><option value="b73">Build 73</option></select>
       <div id="vKnobs" role="group" aria-label="Knobs"></div>
       <button id="vPause" type="button" aria-label="Pause"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="vPauseIcon" fill="currentColor" d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg></button>
       <input id="vVol2" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
@@ -1663,7 +1673,7 @@ vec3 irLook(vec3 c, vec2 uv) {
 //   uShM = the picture split into its spectrum (amount, direction), the picture collapsing to a line, echoes of it stacked upward (strength)
 //   uShN = how many echoes, how far apart, the old picture still playing outside the part that holds, the old picture showing inside whatever tears
 uniform float uShOn;
-//   uShO = the collapsing line kept the whole width of the screen, (unused), a hat's glint along that line, the picture pressed into a band across the middle
+//   uShO = the collapsing line kept the whole width of the screen, sparks around the band, a hat's glint along that line, the picture pressed into a band across the middle
 //   uMem  = the tape recorded over itself: ten bands up the screen (top edge, how much of the band is a kept moment, how far it has slipped sideways)
 //   uMemP = on, how far the kept moments have run into stripes, their colours turned (radians), (unused)
 //   uMemQ = a place the kept moments leave clear (x, y, size, how clear)
@@ -1845,6 +1855,15 @@ vec3 showLook(vec3 c, vec2 uv) {
   c += uShB.w * vec3(1.0, 0.98, 0.96);
   if (shLit < 0.001) c = vec3(0.0);                  // nothing is left outside the line
   c *= uShD.z;
+  if (uShO.y > 0.005) {                              // sparks get out of the band the picture is pressed into: short bright dashes just above and below it
+    float sy = abs(fc.y / uDst.y - 0.5) - 0.5 * (1.0 - uShO.w);
+    if (sy > 0.0 && sy < 0.16) {
+      float row = floor(fc.y / max(2.0, uDst.y / 240.0)), tt = floor(T * 30.0);
+      float on = step(1.0 - 0.1 * uShO.y, rHash(vec2(row, tt)));
+      float x0 = rHash(vec2(row + 3.0, tt)), len = 0.02 + 0.08 * rHash(vec2(row + 9.0, tt));
+      c += on * smoothstep(len, 0.0, abs(fc.x / uDst.x - x0)) * exp(-sy * 22.0) * shPrism(x0 + sy * 6.0) * 1.6 * min(1.0, uShO.y);
+    }
+  }
   if (uShO.z > 0.005) {                              // a hat catches the line: a hard silver glint along it, its light split into colours above and below
     float ly = fc.y / uDst.y - 0.5, lx = fc.x / uDst.x - 0.5;
     float core = exp(-pow(abs(ly) * uDst.y / max(2.0, uDst.y / 220.0), 2.0));
@@ -2425,7 +2444,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '83';                                    // shown in Info, to check which version is running
+  var BUILD = '84';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -4776,15 +4795,27 @@ function mirrorseaBoot() {
     ['Mirror fold',
      "setFunction({ name: 'foldhall', type: 'coord', inputs: [{ type: 'float', name: 'door', default: 0.2 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'n', default: 2 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }, { type: 'float', name: 'fold', default: 1 }, { type: 'float', name: 'mw', default: 1 }],\n" +
      "  glsl: 'vec2 p = _st - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; if (r <= door) return p / door + 0.5; vec2 fl = 1.0 - abs(mod(p / door + 0.5, 2.0) - 1.0); float s = 1.0 - abs(mod(n * 0.5 / r + z, 2.0) - 1.0); float a = abs(p.x) > abs(p.y) ? p.y / abs(p.x) : p.x / abs(p.y); float w = 1.0 - abs(mod(a * 0.5 * mw + 0.5, 2.0) - 1.0); vec2 co = abs(p.x) > abs(p.y) ? vec2(s, w) : vec2(w, s); return mix(fl, co, fold);' })\n" +
-     "setFunction({ name: 'foldshade', type: 'color', inputs: [{ type: 'float', name: 'door', default: 0.2 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }, { type: 'float', name: 'fold', default: 1 }, { type: 'float', name: 'snow', default: 0 }],\n" +
-     "  glsl: 'vec2 p = gl_FragCoord.xy / resolution - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; vec3 c = _c0.rgb; if (snow > 0.003) { vec2 rm = floor(p / door + 0.5); float nz = fract(sin(dot(floor(gl_FragCoord.xy / 2.0) + floor(time * 30.0) * vec2(17.0, 31.0), vec2(12.9898, 78.233))) * 43758.5453); c = mix(c, vec3(nz * 0.8), snow * mod(rm.x + rm.y, 2.0)); } if (r <= door) return vec4(c, _c0.a); float dp = clamp((r - door) / max(1.0 - door, 0.001), 0.0, 1.0); float sh = mix(1.0, 0.16 + 0.84 * smoothstep(0.0, 0.6, dp), fold); float fr = exp(-abs(r - door) * 140.0); float cn = exp(-abs(abs(p.x) - abs(p.y)) * 220.0) * dp; vec3 pr = 0.5 + 0.5 * cos(6.2832 * (0.35 / r + z * 0.5 + vec3(0.0, 0.33, 0.67))); return vec4(c * sh + pr * (fr * 0.9 + cn * 0.22) * fold, _c0.a);' })\n" +
+     "setFunction({ name: 'foldshade', type: 'color', inputs: [{ type: 'float', name: 'door', default: 0.2 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }, { type: 'float', name: 'fold', default: 1 }, { type: 'float', name: 'snow', default: 0 }, { type: 'float', name: 'tint', default: 0 }],\n" +
+     "  glsl: 'vec2 p = gl_FragCoord.xy / resolution - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; vec3 c = _c0.rgb; if (tint > 0.003) { vec2 rt = floor(p / door + 0.5); float ha = (rt.x + 2.0 * rt.y) * tint * (1.0 - fold); vec3 k3 = vec3(0.57735); c = c * cos(ha) + cross(k3, c) * sin(ha) + k3 * dot(k3, c) * (1.0 - cos(ha)); } if (snow > 0.003) { vec2 rm = floor(p / door + 0.5); float nz = fract(sin(dot(floor(gl_FragCoord.xy / 2.0) + floor(time * 30.0) * vec2(17.0, 31.0), vec2(12.9898, 78.233))) * 43758.5453); c = mix(c, vec3(nz * 0.8), snow * mod(rm.x + rm.y, 2.0)); } if (r <= door) return vec4(c, _c0.a); float dp = clamp((r - door) / max(1.0 - door, 0.001), 0.0, 1.0); float sh = mix(1.0, 0.16 + 0.84 * smoothstep(0.0, 0.6, dp), fold); float fr = exp(-abs(r - door) * 140.0); float cn = exp(-abs(abs(p.x) - abs(p.y)) * 220.0) * dp; vec3 pr = 0.5 + 0.5 * cos(6.2832 * (0.35 / r + z * 0.5 + vec3(0.0, 0.33, 0.67))); return vec4(c * sh + pr * (fr * 0.9 + cn * 0.22) * fold, _c0.a);' })\n" +
      "setFunction({ name: 'lighter', type: 'combine', inputs: [{ type: 'float', name: 'amount', default: 0.8 }],\n  glsl: 'return vec4(max(_c0.rgb, _c1.rgb * amount), 1.0);' })\n" +
      "var V = (k, d) => () => (window.sv && window.sv[k] != null ? window.sv[k] : (typeof d === 'function' ? d() : d))\n" +
      "var hall = () => src(s0).foldhall(V('door', 0.2), V('z', () => time * 0.4), V('n', 2), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)), V('fold', () => 0.5 + 0.5 * Math.sin(time * 0.3)), V('mw', 3))\n" +
      "hall()\n" +
-     "  .foldshade(V('door', 0.2), V('z', () => time * 0.4), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)), V('fold', () => 0.5 + 0.5 * Math.sin(time * 0.3)), V('snow', 0))\n" +
+     "  .foldshade(V('door', 0.2), V('z', () => time * 0.4), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)), V('fold', () => 0.5 + 0.5 * Math.sin(time * 0.3)), V('snow', 0), V('tint', 0))\n" +
      "  .add(hall().diff(hall().scrollX(0.004).scrollY(0.002)).color(4.5, 4.5, 4.5).saturate(3), V('edge', 0))\n" +
      "  .lighter(src(o0).scale(() => 1.03 + kick * 0.02).hue(0.012), V('trail', 0.4))\n" +
+     "  .out()"],
+    // the picture in neon edges, and copies of its outlines lifted off it one above another, each
+    // a little larger and in its own colour: a landscape coming away from itself in layers
+    ['Lifted contours',
+     "var V = (k, d) => () => (window.sv && window.sv[k] != null ? window.sv[k] : (typeof d === 'function' ? d() : d))\n" +
+     "var lift = V('lift', () => 0.05 + 0.03 * Math.sin(time * 0.4)), grow = V('grow', 0.02), tint = V('tint', 0.2), layers = V('layers', 4)\n" +
+     "var ln = (k) => src(s0).scale(() => 1 + k * grow()).scrollY(() => -k * lift())\n" +
+     "var ed = (k) => ln(k).diff(ln(k).scrollX(0.003).scrollY(0.002)).color(3.5, 3.5, 3.5).saturate(3).luma(V('cut', 0.3), 0.1).hue(() => k * tint())\n" +
+     "var am = (k) => () => Math.max(0, Math.min(1, layers() - k + 1)) * Math.pow(0.9, k)\n" +
+     "src(s0).diff(src(s0).scrollX(0.003).scrollY(0.002)).color(4.5, 4.5, 4.5).saturate(3)\n" +
+     "  .add(src(s0).color(0.6, 0.6, 0.66), V('base', 1))\n" +
+     "  .add(ed(1), am(1)).add(ed(2), am(2)).add(ed(3), am(3)).add(ed(4), am(4))\n" +
      "  .out()"]
   ];
   HYDRA_PRESETS.forEach(function (pr, i) {
@@ -5509,7 +5540,9 @@ function mirrorseaBoot() {
      freeze, repeated frames, a flash). It also holds composed camera shots, gives each
      section one palette of its own, lets the bass lift the land, and puts a glint on the
      glass for each bell.
-     There are seven cuts. The show is the seventh (planB83): the sixth with five passages made
+     There are eight cuts, picked by build number in the app's Lost show menu (and the website's).
+     The show is build 84 (planB84): build 83 with 1:28 to 2:00 made new and the world brought
+     back from under the processing. Build 83 (planB83) is the sixth with five passages made
      again (a tape recorded over itself, a riser that saves the drop, the wave stacked up and
      pressed into the opening's white line, a hat and a drop on their own frames, and a mirror
      hall that folds into a corridor). The sixth (planB82, build 82) is the fifth with its effects causing
@@ -5519,8 +5552,8 @@ function mirrorseaBoot() {
      The third (planB75) is the first cut's range of colour and effects, the second's camera
      and bell light, and more ways for the signal to go wrong. The app keeps the first
      (planB73), the second (planRecut, the spare one), the third, the fourth, the fifth and the
-     sixth for comparison: the show button steps through On, Sixth cut, Fifth cut, Fourth cut,
-     Third cut, Second cut, First cut, Off. The website plays the show.
+     sixth for comparison, and build 83: they are builds 73, 74, 75, 79, 81, 82 and 83 in the menu.
+     The website plays the show, and has the same menu.
      The song was measured ahead of time (tools/lost_show_features.py in the repository):
      loudness in five bands twenty times a second, the off-beat bass hits, each bell and each hat. Everything
      else reacts to the music live, as always. Nothing here is saved: when the show stops
@@ -5529,11 +5562,11 @@ function mirrorseaBoot() {
   var SH = { on: false, want: true, data: null, loading: false, snap: null,
              ctLast: -1, ctAt: 0, tPrev: -1, t: 0, sec: -1, hold: false, slot: -1, offHit: false,
              sceneCur: -1, blendT: 5, bars: false, hydKey: null, bendT: -1, rev: false,
-             ver: 'b83', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], pG: [0, 0, 0, 0], pH: [0, 0, 0, 0], pI: [0, 0, 0, 0], pJ: [0.5, 0.5, 0, 0], pK: [0, 0, 0, 0], pL: [0, 0, 0, 0], pM: [0, 0, 0, 0], pN: [0, 0, 0, 0], pS: [0, 0, 0, 0], pO: [0, 0, 0, 0], memP: [0, 0, 0, 0], memQ: [0, 0, 0, 0], memU: new Float32Array(30), mem: null, memOps: null, snapW: 0, snapH: 0, hatE: 0, hatIx: 0, sGain: 1, cMask: 0, cScale: 1, ripSeed: 1,
+             ver: 'b84', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], pG: [0, 0, 0, 0], pH: [0, 0, 0, 0], pI: [0, 0, 0, 0], pJ: [0.5, 0.5, 0, 0], pK: [0, 0, 0, 0], pL: [0, 0, 0, 0], pM: [0, 0, 0, 0], pN: [0, 0, 0, 0], pS: [0, 0, 0, 0], pO: [0, 0, 0, 0], memP: [0, 0, 0, 0], memQ: [0, 0, 0, 0], memU: new Float32Array(30), mem: null, memOps: null, snapW: 0, snapH: 0, hatE: 0, hatIx: 0, sGain: 1, cMask: 0, cScale: 1, ripSeed: 1,
              camU: [0, 1.9, 0, 0, 0.03, 1.45, 1.78, 0, 4.9, 21], cRay: 0, cClear: 0, hero: null, objK: 1, snapNow: false, snapTex: null, snapHas: -1, snapWant: -1, cglow: 0, cam: null, heave: 1, scopeHue: null, bellAmt: 0, bellSeed: 0, bellE: 0, bellIx: 0, burstE: 0 };
   try { if (LS.getItem('mirrorsea.lostShow') === 'off') SH.want = false; } catch (e) {}
-  var SHOW_CUTS = { b83: planB83, b82: planB82, b80: planB80, b76: planB76, b75: planB75, b74: planRecut, b73: planB73 };
-  try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut6'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
+  var SHOW_CUTS = { b84: planB84, b83: planB83, b82: planB82, b80: planB80, b76: planB76, b75: planB75, b74: planRecut, b73: planB73 };
+  try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut7'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
   var PALE = [0.8, 0.86, 0.95], DEEP = [0.2, 0.42, 1.0];
   // scenes: 0 Chrome Lagoon, 1 Golden Hour City, 2 Violet Mesa, 3 Mercury Dawn, 4 Neon Skyline,
   //         5 Emerald Midnight, 6 Prism Void (7 is the Color Bars)
@@ -5612,35 +5645,28 @@ function mirrorseaBoot() {
     $('knobs').classList.remove('showing'); $('vDock').classList.remove('showing');
     showButtons();
   }
+  var SHOW_BUILD = { b84: '84', b83: '83', b82: '82', b80: '81', b76: '79', b75: '75', b74: '74', b73: '73' };   // each cut's build number
   function showButtons() {
-    $('showBtn').textContent = 'Lost show: ' + (!SH.want ? 'Off' : SH.ver === 'b73' ? 'First cut' : SH.ver === 'b74' ? 'Second cut' : SH.ver === 'b75' ? 'Third cut' : SH.ver === 'b76' ? 'Fourth cut' : SH.ver === 'b80' ? 'Fifth cut' : SH.ver === 'b82' ? 'Sixth cut' : 'On');
-    $('showBtn').classList.toggle('on', SH.want);
+    $('showSel').value = SH.want ? SH.ver : 'off';
+    $('showPick').classList.toggle('on', SH.want);
     $('vShow').textContent = SH.want ? 'Show: On' : 'Show: Off';
     $('vShow').setAttribute('aria-pressed', SH.want ? 'true' : 'false');
+    $('vSel').value = SH.ver; $('vSel').hidden = !SH.want;
   }
-  function toggleShow() {
-    // the app steps through: the show, its six earlier cuts (kept for comparison), off
-    if (VISIT) SH.want = !SH.want;
-    else if (!SH.want) { SH.want = true; SH.ver = 'b83'; }
-    else if (SH.ver === 'b83') SH.ver = 'b82';
-    else if (SH.ver === 'b82') SH.ver = 'b80';
-    else if (SH.ver === 'b80') SH.ver = 'b76';
-    else if (SH.ver === 'b76') SH.ver = 'b75';
-    else if (SH.ver === 'b75') SH.ver = 'b74';
-    else if (SH.ver === 'b74') SH.ver = 'b73';
-    else SH.want = false;
+  function showPick(v) {
+    // the show is picked by build number (the latest, or any earlier one, kept for comparison), or switched off
+    if (v === 'off') SH.want = false;
+    else if (SHOW_CUTS[v]) { SH.want = true; SH.ver = v; }
     SH.tPrev = -1;
-    try { LS.setItem('mirrorsea.lostShow', SH.want ? 'on' : 'off'); LS.setItem('mirrorsea.lostShowCut6', SH.ver); } catch (e) {}
+    try { LS.setItem('mirrorsea.lostShow', SH.want ? 'on' : 'off'); if (!VISIT) LS.setItem('mirrorsea.lostShowCut7', SH.ver); } catch (e) {}
     showButtons();
     if (!VISIT) setStatus(!SH.want ? 'Lost show off: Lost plays with your own settings.' :
-      SH.ver === 'b82' ? 'Lost show, sixth cut (build 82), kept for comparison.' :
-      SH.ver === 'b80' ? 'Lost show, fifth cut (build 81), kept for comparison.' :
-      SH.ver === 'b76' ? 'Lost show, fourth cut (build 79), kept for comparison.' :
-      SH.ver === 'b75' ? 'Lost show, third cut (build 75), kept for comparison.' :
-      SH.ver === 'b73' ? 'Lost show, first cut (build 73), kept for comparison.' : SH.ver === 'b74' ? 'Lost show, second cut (build 74, the spare one), kept for comparison.' :
-      'Lost show on: it runs whenever Lost plays (Demo: Lost).');
+      SH.ver === 'b84' ? 'Lost show on (build 84): it runs whenever Lost plays (Demo: Lost).' :
+      'Lost show, build ' + SHOW_BUILD[SH.ver] + ', kept for comparison: it runs whenever Lost plays (Demo: Lost).');
   }
-  $('showBtn').addEventListener('click', toggleShow);
+  function toggleShow() { showPick(SH.want ? 'off' : SH.ver); }   // (the website's Show button)
+  $('showSel').addEventListener('change', function () { showPick(this.value); this.blur(); });
+  $('vSel').addEventListener('change', function () { showPick(this.value); this.blur(); });
   $('vShow').addEventListener('click', toggleShow);
   showButtons();
   window.__lostShow = SH;                           // for testing
@@ -6715,6 +6741,163 @@ function mirrorseaBoot() {
     if (calm && q.cam) q.cam.roll = 0;
     return q;
   }
+  /* Build 84: build 83 with 1:28 to 2:00 made as three new things, and the world given back
+     wherever the processing had buried it.
+     - 1:28 to 1:36: the land seen from above as lines of light on black, and copies of those
+       lines lifting off it one above another, further apart as the synth builds.
+     - 1:36 to 1:52: one enormous piece of glass hangs in the dark void. The bass riff hits it:
+       every off-beat note knocks it out of place and it springs back in the gap, leaving its
+       colours behind it; the land heaves under it; on the bar lines the signal breaks for an
+       instant. At the end we go through it.
+     - 1:52 to 2:00: the other side is still and clear: first light, floating glass, the C. Each
+       note of the melody is a light on the glass and a ray out of it, and the song's wave is one
+       thin string behind the C. Then the signal goes, and that is what the test pattern takes away.
+     - A definition pass: less feedback, fewer overlapping copies and less colour laid over
+       colour at 0:50, 2:45, 3:03, the bells (3:45 to 4:04), and the arrival at 4:40, so the
+       glass and the land can be seen. The analog look itself stays.
+     - The riser's band shakes, its colours pull apart, sparks get out of it, and it ends as a
+       white line; the wave before the last drop spreads until it fills the screen before it is
+       pressed flat; and at 4:24 the world breaks into mirrored planes, two, three, four, five
+       across, which are the hall of mirrors.
+     - Small sounds have their own answers: hats are small glints on the glass, bells throw
+       light out of it. */
+  function planB84(t, g, ai, s) {
+    var q = planB83(t, g, ai, s), k, x, e, r, d, ph, n, u, i, a, PI = Math.PI;
+    var bn = Math.floor((t - 0.26) / 2) + 1, bp = (t - bar(bn)) / 2, beat = (t - 0.26) / 0.5;
+    var kk = fe('kick', t), be = s.bellE || 0, hb = s.burstE || 0;
+    var DROP = 256.23;
+    function clean() {                                // a clear picture to build on: the analog look, and nothing that buries what is there
+      q.hyd = null; q.hv = null; q.ir = 0; q.warp = 0; q.slit = 0; q.sag = 0; q.feed = 0; q.sol = 0; q.hitSol = 0; q.cyc = 0; q.colz = 0; q.tunnel = 0;
+      q.bend = 0.03; q.mix = 0.03; q.burst = 0; q.loop = 0.3; q.dirt = 0.3; q.intf = 0.05; q.bleed = 0.3; q.drift = 0.12; q.sat = 0.35; q.inv = 0;
+      q.hitFlip = 0; q.hitRip = 0; q.hitInv = 0; q.rip = 0; q.track = 0.2; q.trails = 0.1; q.hue = 0.9; q.stut = 0.2; q.after = 0.15; q.linger = 0.5;
+      q.blk = 1; q.con = 0.6; q.glow = 0.4; q.bright = 0.92; q.smear = 0; q.xband = 0; q.wow = 0; q.brk = 0; q.split = 0; q.hskew = 0; q.collapse = 0;
+      q.snow = 0; q.pix = 0; q.flash = 0; q.vshift = 0; q.chroma = 0.002; q.comp = 0; q.desat = 0; q.blur = 0; q.mem = null; q.under = 0; q.echo = 0;
+      q.scope = 'off'; q.cover = null; q.sgain = 1; q.sthick = 0; q.cmask = 0; q.scopeHue = null; q.hero = null; q.rays = 0; q.cglow = 0; q.zone = null;
+      q.snap = null; q.burn = 0; q.wipe = 0; q.heave = 1; q.camT = 0; q.shapes = true; q.objs = 1; q.bars = false; q.bell = 1.4; q.hatChroma = 0.006;
+    }
+    switch (q.sec) {
+    case 3:
+      q.hatGlint = 0.5;
+      if (bn >= 27 && bn < 29) {                      // the wave takes the land without the feedback filling every dark place
+        q.feed *= 0.3; q.trails = Math.min(q.trails, 0.2); q.after = 0.18; q.sthick *= 0.6;
+        q.cover = [1, mixn(1.2, -0.12, sm(bar(27), bar(28) + 0.6, t))];
+      }
+      break;
+    case 5:
+      // the land from high up, in its coloured contours, under a black sky; its lines lift off
+      // it into the dark in layers, each in its own colour, further apart as the synth builds
+      d = t - bar(45); k = sm(bar(45), 95.3, t);
+      clean();
+      q.scene = 5; q.cut = 0; q.speed = 0.9; q.heave = 1 + 0.3 * g; q.bell = 2;
+      q.cam = shot({ y: 8, pitch: -0.2, focal: 1.0, drift: 0.2 });
+      q.hyd = [19, 'screen']; q.hv = { lift: 0.02 + 0.09 * Math.pow(k, 1.4), layers: 1 + 3 * sm(0.05, 0.75, k), grow: 0.05 * k, tint: 0.2, base: 1, cut: 0.3 };
+      q.colz = 0.3; q.pal = 2; q.cyc = 0.3; q.intf = 0.15; q.con = 0.7; q.bright = 0.85;
+      break;
+    case 6:
+      clean();
+      if (bn < 57) {
+        // the glass in the void. Each off-beat bass note knocks it (back, aside, larger) and it
+        // rings back to where it was; harder as it goes on, and nearer
+        x = Math.min(1, Math.max(0, (t - bar(49)) / 16)); e = x * x * (3 - 2 * x); u = sm(bar(56) + 1, bar(57), t);
+        var hx = 0, hy = 0, hz = 0, hr = 0, hl = SH.data.off;
+        for (i = 0; i < hl.length && hl[i] <= t; i++) {
+          a = t - hl[i];
+          if (a < 0.7) { r = Math.exp(-a * 7) * Math.cos(a * 27); hx += (hsh(i * 3.1) - 0.5) * 1.5 * r; hy += (hsh(i * 5.7) - 0.5) * 0.8 * r; hz += 1.3 * r; hr += 0.1 * Math.exp(-a * 9); }
+        }
+        a = calm ? 0 : 0.5 + 0.7 * x;
+        q.scene = 6; q.cut = 0; q.logo = 'off'; q.speed = 1.6; q.heave = 1 + 1.0 * g;
+        q.cam = shot({ y: 1.1, pitch: 0.17, focal: 0.95, cDist: 60, cY: 6, drift: 0.25 });
+        q.hero = { x: 1.2 + hx * a, y: 3.5 + hy * a, z: mixn(10, 5.5, e) + hz * a - 8 * u * u, r: 3.4 * (1 + hr * a), kind: 8, thru: 1 };   // (at the end we go through it)
+        q.after = 0.42; q.linger = 0.5; q.trails = 0.14; q.hue = 0.9;   // it leaves its colours where it was
+        q.warp = calm ? 0 : 0.16 * hb; q.wtype = 4; q.bell = 2.2; q.hatGlint = 0.55; q.glow = 0.5; q.con = 0.7; q.bright = 0.95;
+        if (bn >= 51) {                               // on the bar lines the signal breaks, and is back at once
+          d = t - bar(bn);
+          q.rip = 0.9 * Math.exp(-d * 9) * (0.5 + 0.5 * x); q.ripSeed = bn * 1.618; q.track = 0.2 + 1.2 * Math.exp(-d * 8) * x; q.split = 0.6 * Math.exp(-d * 5) * x; q.splitA = 0.3;
+        }
+        q.split = Math.max(q.split, 1.3 * u); q.splitA = 0.3;
+      } else {
+        // first light, floating glass, the C. Every note of the melody is a light on the glass and
+        // a ray out of it; the wave is one string behind the C. Then the signal goes
+        d = t - bar(57); e = d / 8; k = sm(bar(59), bar(61), t);
+        q.scene = 'reveal'; q.cut = 0; q.logo = 'glass3d'; q.speed = 0.7; q.heave = 1 + 0.3 * g;
+        q.cam = shot({ y: mixn(1.6, 2.2, e), pitch: 0.14, focal: 1.05, cDist: mixn(17, 11, e), cY: 5.0, drift: 0.3 });
+        q.hero = { x: mixn(-3.0, -2.2, e), y: 2.6 + 0.2 * Math.sin(t * 0.8), z: mixn(7, 4.2, e), r: 1.5, kind: 3, thru: 1 };
+        q.bell = 2.8; q.bellRays = 0.6; q.rays = 0.1; q.cglow = 0.8 + 0.5 * be; q.sat = 0.2; q.bleed = 0.25;
+        q.scope = 'overlay'; q.look = 0; q.sgain = 0.35; q.sthick = 0; q.cmask = 1;
+        q.trails = 0.1; q.after = 0.2; q.linger = 0.6; q.glow = 0.5; q.bright = 0.95;
+        q.split = 0.9 * Math.exp(-d * 1.4); q.splitA = 0.3;
+        q.track = 0.2 + 1.3 * k; q.bleed = 0.25 + 0.55 * k; q.drift = 0.12 + 0.6 * k; q.wow = 0.6 * k; q.hskew = 0.5 * k * k; q.snow = 0.2 * k * k;
+        q.hitRip = 0.9 * k; q.xband = 0.5 * k; q.brk = 0.5 * sm(bar(60), bar(61), t);
+        q.collapse = sm(bar(61) - 0.42, bar(61) - 0.04, t);
+      }
+      break;
+    case 8:
+      if (t >= bar(77)) {
+        // the riser: the band shakes, its three colours cannot stay together, the land goes by
+        // faster and faster, sparks get out; and at the last it is one white line
+        r = sm(bar(77), 159.6, t);
+        q.bright /= 1 - 0.2 * r;
+        q.squeeze = Math.max(0, 0.68 * Math.pow(r, 1.3) + (calm ? 0 : 0.02 * r * r * (hsh(Math.floor(t * 30)) - 0.5)));
+        q.drift = 0.5 * r + 2.4 * r * r * r; q.chroma = 0.004 * r; q.speed = 0.8 + 4 * r * r; q.smear = 0.5 * r; q.sparks = r * r; q.glow = 0.25 + 0.4 * r;
+        if (t > 159.76) { q.squeeze = 0.68; q.collapse = 0.985 * sm(159.76, 160.1, t); q.wide = 1; q.mfade = 1; q.sparks = 1.6; }
+      }
+      break;
+    case 9:
+      q.hatGlint = 0.6;
+      if (bn >= 83 && bn < 89) {                      // the land and the C, not a wash of pink over them
+        q.mix *= 0.5; q.bend *= 0.6; q.colz = 0; q.cyc *= 0.5; q.intf *= 0.5; q.after = Math.min(q.after, 0.22); q.trails = Math.min(q.trails, 0.16);
+        q.mix *= 0.6; q.sat = 0.15; q.con = 0.8; q.blk = 1; q.bleed = 0.3; q.glow = 0.2;
+      } else if (bn >= 92) {                          // the glass coming at us, not three copies of it
+        q.slit = 0; q.colz *= 0.4; q.trails = Math.min(q.trails, 0.14); q.after = Math.min(q.after, 0.16); q.mix *= 0.5; q.bend *= 0.5; q.intf *= 0.5;
+        q.hitRip = Math.min(q.hitRip || 0, 0.45); q.hitFlip = (q.hitFlip || 0) * 0.5; q.con = 0.6; q.blk = 1;
+      }
+      break;
+    case 13:
+      // the bells: the glass and the land, clear. Each bell is a light on the glass and a ray out of the crystal
+      k = sm(bar(113), bar(121), t);
+      q.echo = 0; q.smear = 0.15; q.trails = 0.1; q.after = 0.16; q.mix = 0.04; q.scope = 'off'; q.con = 0.8; q.blk = 1; q.bright = 0.72; q.bleed = 0.3;
+      q.cyc = 0.12 * be; q.burn = (q.burn || 0) * 0.55; q.bell = 2.8; q.bellRays = 0.3; q.raysAt = 'hero'; q.glow = 0.2; q.cglow = Math.min(q.cglow || 0, 0.5);
+      q.hero = { x: mixn(-2.6, -1.7, k), y: 3.0, z: mixn(7.5, 3.8, k), r: 2.3, kind: 8, thru: 1 };
+      break;
+    case 14:
+      if (bn < 123) {                                 // the great wave over the city, clear
+        q.echo = 0; q.mix = 0.06; q.bend = Math.min(q.bend, 0.08); q.trails = 0.14; q.after = 0.18; q.con = 0.65; q.blk = 1; q.intf = 0.05; q.drift = 0.15; q.track = 0.2;
+      } else {
+        // dark, and one bright wave (4:04); a copy with every beat, each its own colour (4:07);
+        // they spread until they fill the screen, crossing and tearing (4:10); and all at once
+        // they are pressed into the line (4:13)
+        d = t - bar(123); k = sm(bar(123), bar(124), t); u = sm(249.5, 253.2, t); e = sm(253.2, 255.2, t);
+        n = Math.max(0, (d - 2.6) / 0.5); x = n - Math.floor(n);
+        q.sgain = 1.7 - 0.6 * sm(2.5, 5, d); q.glow = 0.3 + 0.35 * k; q.sat = 0.3 + 0.3 * sm(2, 4, d); q.bright *= 0.68 + 0.32 * k;   // (the city goes down, it does not flare)
+        q.echo = d < 2.6 ? 0 : 1.5; q.echoN = Math.min(8, Math.floor(n) + Math.min(1, x * 8)); q.echoD = -(0.07 + 0.075 * u + 0.01 * u * Math.sin(t * 2.1));
+        q.rip = calm ? 0 : 0.9 * u * (1 - e) * Math.exp(-(beat - Math.floor(beat)) * 0.5 * 11);
+        q.hskew = 0.3 * u * (1 - e); q.wow = 0.8 * u; q.track = 0.3 + 0.9 * u * (1 - e); q.bend = 0.04 + 0.2 * u * (1 - e); q.intf = 0.25 * u; q.drift = 0.2 + 0.5 * u * (1 - e);
+        q.collapse = 0.985 * Math.pow(e, 2.6);
+      }
+      break;
+    case 15:
+      ph = Math.floor((bn - 129) / 2); q.hatGlint = 0.6;
+      if (ph === 2) {
+        // through the C, the water from above; and it breaks into mirrored planes, two across,
+        // three, four, five, each a little off the others in colour: they are the hall
+        d = t - bar(133); n = 1;
+        for (i = 1; i <= 4; i++) { x = Math.min(1, Math.max(0, (d - i + 0.03) / 0.22)); n += x * x * (3 - 2 * x); }
+        q.scene = 5; q.cut = 0; q.cam = shot({ y: 13, pitch: -0.75, focal: 1.0, drift: 0.3, roll: 0.2 * d });
+        q.feed = 0; q.colz = 0.3; q.pal = 2; q.cyc = 0.2; q.intf = 0.2; q.con = 0.7; q.blk = 1; q.bright = 0.85; q.trails = 0.12; q.after = 0.12; q.mix = 0; q.bend = 0.04;
+        q.split = 1.2 * Math.exp(-d * 1.2); q.splitA = 1.2 + 0.3 * d;
+        q.hv = { door: 1 / n, z: 0, n: 2, ox: 0, oy: 0, fold: 0, mw: 3, edge: 0.6, trail: 0.15, snow: 0, tint: 0.5 * sm(0.9, 3, d) };
+      } else if (bn === 135) {
+        q.feed = 0; q.hv = { door: 0.2 * (1 - 0.03 * kk), z: 0, n: 2, ox: 0, oy: 0, fold: 0, mw: 3, edge: 0.5, trail: 0.25, snow: 0, tint: 0.5 };
+      } else if (bn === 136 && q.hv) q.hv.tint = 0.3;
+      else if (ph >= 6 && t < bar(145) - 0.8) {       // the C, with the wave behind it and not across it
+        q.cmask = 1; q.sgain = 0.6; q.feed = 0.18; q.trails = 0.1; q.after = 0.1;
+      }
+      break;
+    }
+    if (t >= 255.2 && t < DROP) q.sparks = 0;
+    if (calm && q.cam) q.cam.roll = 0;
+    return q;
+  }
   function showStep(dt, now) {
     var act = SH.want && isLost() && (!VISIT || V.started);
     if (act && !SH.data) { showLoad(); act = false; }
@@ -6730,7 +6913,7 @@ function mirrorseaBoot() {
     if (VISIT && !V.dockAt && t > V.song.drop + 2.5) { V.dockAt = now / 1000; V.showDock(); }   // the links, once the kick is in
     var s = SH;
     var g = fe('growl', t), ai = fe('air', t);        // the bass growl and the air (hats, risers), 0 to 1
-    var q = (SHOW_CUTS[s.ver] || planB83)(t, g, ai, s), k2;
+    var q = (SHOW_CUTS[s.ver] || planB84)(t, g, ai, s), k2;
     if (s.dbg) for (k2 in s.dbg) q[k2] = s.dbg[k2];   // for testing: hold any part of the plan
     s.sec = q.sec;
     showReveal(q.rev, t, now / 1000);
@@ -6761,12 +6944,15 @@ function mirrorseaBoot() {
     if (jump) { s.hatIx = 0; while (s.hatIx < hl.length && hl[s.hatIx][0] <= t) s.hatIx++; }
     while (s.hatIx < hl.length && hl[s.hatIx][0] <= t) { hh = Math.max(hh, hl[s.hatIx][1]); s.hatIx++; }
     s.hatE = Math.max(s.hatE * Math.exp(-dt * 11), hh);
+    if (hh > 0 && q.hatGlint) {                       // (a hat can be a glint on the glass as well, smaller than a bell's)
+      s.bellE = Math.max(s.bellE, q.hatGlint * hh); s.bellSeed = (s.bellSeed + 2.399) % 62.83; s.bellAmt = (q.bell || 0) * s.bellE;
+    }
     // the camera: a new shot cuts, or eases over camT seconds
     if (!q.cam) s.cam = null;
     else if (!s.cam || first || !(q.camT > 0)) s.cam = q.cam;
     else { var ck = 1 - Math.exp(-dt * 3 / q.camT), c2 = {}; for (k2 in q.cam) c2[k2] = s.cam[k2] + (q.cam[k2] - s.cam[k2]) * ck; s.cam = c2; }
     s.pG = [q.con || 0, q.glow || 0, q.blk || 0, q.smear || 0]; s.cglow = q.cglow || 0;
-    s.pH = [q.xband || 0, calm ? 0 : (q.wow || 0), calm ? 0 : (q.brk || 0), 0]; s.cRay = q.rays || 0; s.cClear = q.cclear || 0;
+    s.pH = [q.xband || 0, calm ? 0 : (q.wow || 0), calm ? 0 : (q.brk || 0), 0]; s.cRay = (q.rays || 0) + (q.bellRays || 0) * s.bellE; s.cClear = q.cclear || 0; s.rayHero = q.raysAt === 'hero' && q.hero ? q.hero : null;   // (each bell can throw light out of the glass)
     s.pI = q.zone ? [q.zone[0], q.zone[1], q.zone[2] || 0.04, 1] : [0, 0, 0, 0];
     s.hero = q.hero || null;
     s.objK = first ? (q.objs == null ? 1 : q.objs) : s.objK + ((q.objs == null ? 1 : q.objs) - s.objK) * Math.min(1, dt * 1.6);
@@ -6783,7 +6969,7 @@ function mirrorseaBoot() {
     s.pS = q.cover ? [q.cover[0], q.cover[1], q.sthick || 0, 0] : [0, 0, q.sthick || 0, 0];
     s.sGain = q.sgain || 1; s.cMask = q.cmask || 0; s.cScale = q.cscale || 1;
     window.sv = q.hv || null;                         // for the show's own Hydra code (the mirror corridor)
-    s.pO = [q.wide ? 1 : 0, 0, q.glint || 0, calm ? 0 : (q.squeeze || 0)];
+    s.pO = [q.wide ? 1 : 0, calm ? 0 : (q.sparks || 0), q.glint || 0, calm ? 0 : (q.squeeze || 0)];
     showMem(q.mem, q.hero, t, dt, jump);
     if (s.memP[0] > 0 && q.under === 2) s.pN[3] = 1;   // (what tears shows a kept moment too)
     if (jump) s.snapHas = -1;
@@ -6810,6 +6996,10 @@ function mirrorseaBoot() {
     gl.uniform4f(PU.uShG, s.pG[0], s.pG[1], s.pG[2], s.pG[3]);
     // where the C is on the screen, for the rays it throws and for damage that spares it
     var cs = s.cRay > 0.005 || s.cClear > 0.005 ? showCScreen() : [0.5, 0.5, 0, 0], cx = cs[0], cy = cs[1], cr = cs[2], vis = cs[3];
+    if (s.rayHero && s.cRay > 0.005) {                // the rays come out of the close glass object instead
+      var hp = showProject(s.rayHero.x - s.camU[0], s.rayHero.y - s.camU[1], s.rayHero.z);
+      if (hp) { cx = hp[0]; cy = hp[1]; cr = s.rayHero.r * hp[2]; vis = 1; } else vis = 0;
+    }
     gl.uniform4f(PU.uShH, s.pH[0], s.pH[1], s.pH[2], vis * s.cRay);
     gl.uniform4f(PU.uShI, s.pI[0], s.pI[1], s.pI[2], s.pI[3]);
     gl.uniform4f(PU.uShJ, cx, cy, cr, vis * s.cClear);
