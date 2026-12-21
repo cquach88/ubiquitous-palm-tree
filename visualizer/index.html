@@ -496,7 +496,7 @@ uniform sampler2D uLogo, uLogoGlow; // emblem: crisp pixel mask, and a soft blur
 uniform vec4 uLogoA;            // mode (0 off, 1 sky), glitch, color split (cells), brightness
 uniform vec4 uLogoB;            // texture size in texels (w, h), front scale (texels per screen unit), sky scale (texels per radian)
 uniform sampler2D uLogoSdf;     // signed distance to the 3D C's outline (the logo's, or the Prismatic C model's)
-uniform vec4 uCB;               // that outline texture's size in texels (w, h), the Prismatic C's optical glass amount
+uniform vec4 uCB;               // that outline texture's size in texels (w, h), the Prismatic C's optical glass amount, how much bigger than usual it is (the Lost show)
 uniform sampler2D uStudio;      // the Prismatic C's studio lighting (softbox strips, rim lights), from its .blend file
 uniform sampler2D uCaus;        // prismatic color streaks (the first Prismatic C model's baked spectral caustics)
 uniform float uCausOn;          // 1 when that texture is loaded
@@ -811,21 +811,22 @@ const float OCH = 8.0;                              // its height in world units
 float sdOrbC(vec3 p) {
   if (uOrbC.x < 0.01) return 1e5;
   vec3 q = p - vec3(0.0, uOrbC.y, uCamZ + uOrbC.z);
-  float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
+  float ca = cos(uOrbC.w), sa = sin(uOrbC.w), S = 1.0 + uCB.w;
   q.xz = vec2(ca * q.x - sa * q.z, sa * q.x + ca * q.z);
+  q /= S;
   float k = OCH / (uCB.y - 80.0);                   // world units per texel (the outline has 40 texels of padding)
   vec3 bq = abs(q) - vec3(0.5 * (uCB.x - 80.0) * k + 0.1, 0.5 * OCH + 0.1, 0.8);
   float db = length(max(bq, 0.0)) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
-  if (db > 0.3) return db;                          // far from it: a cheap box is enough
+  if (db > 0.3) return db * S;                      // far from it: a cheap box is enough
   float din = sdfAt(q.xy / k + uCB.xy * 0.5) * k;   // distance inside the outline (negative outside)
   float R = uOrbC2.x, T = uOrbC2.y;                 // rounding radius at the edges, half-thickness
-  if (din <= 0.0) return length(vec2(din, abs(q.z))) * 0.8;
+  if (din <= 0.0) return length(vec2(din, abs(q.z))) * 0.8 * S;
   float u = clamp(din / R, 0.0, 1.0);
   float hz = T * sqrt(u * (2.0 - u));               // quarter-circle profile from the edge inward
   // the Prismatic C (uOrbC2.w): flat front toward the camera, a cushioned back that is
   // thinner at the edges and thicker where the strokes are wide, as the model is
   float hzB = hz * (1.0 + uOrbC2.w * (0.91 * smoothstep(0.0, 0.7, din) - 0.25));
-  return (q.z < 0.0 ? -q.z - hz : q.z - hzB) * 0.6;
+  return (q.z < 0.0 ? -q.z - hz : q.z - hzB) * 0.6 * S;
 }
 
 // where a point on the 3D C sits across its face, 0 to 1 in each direction
@@ -833,6 +834,7 @@ vec2 orbCUV(vec3 p) {
   vec3 q = p - vec3(0.0, uOrbC.y, uCamZ + uOrbC.z);
   float ca = cos(uOrbC.w), sa = sin(uOrbC.w);
   q.x = ca * q.x - sa * q.z;
+  q /= 1.0 + uCB.w;
   float k = OCH / (uCB.y - 80.0);
   return vec2(q.x / ((uCB.x - 80.0) * k) + 0.5, q.y / OCH + 0.5);
 }
@@ -1015,8 +1017,8 @@ vec3 shade(vec3 p, vec3 rd, float m, float t) {
       // each one lands as a soft spot somewhere new on the C, and catches the faces that look its way
       vec3 bl = normalize(vec3(sin(uBell.y), 0.25 + 0.6 * cos(uBell.y * 1.7), -0.45 * abs(cos(uBell.y)) - 0.25));
       float bs = max(dot(r, bl), 0.0), fl = pow(max(dot(n, bl), 0.0), 3.0);
-      vec2 bd = p.xy - vec2(0.0, uOrbC.y) - vec2(2.2 * sin(uBell.y * 1.31), 3.0 * cos(uBell.y * 2.17));
-      float spot = exp(-dot(bd, bd) / 4.5) * step(abs(p.z - uCamZ - uOrbC.z), 3.0) * uOrbC.x;
+      vec2 bd = (p.xy - vec2(0.0, uOrbC.y)) / (1.0 + uCB.w) - vec2(2.2 * sin(uBell.y * 1.31), 3.0 * cos(uBell.y * 2.17));
+      float spot = exp(-dot(bd, bd) / 4.5) * step(abs(p.z - uCamZ - uOrbC.z), 3.0 * (1.0 + uCB.w)) * uOrbC.x;
       bell = (vec3(1.0, 0.98, 0.94) * (spot * 1.3 + fl * 0.5 + pow(bs, 24.0) * 3.0) + prism(spot * 1.5 + uBell.y * 0.37) * spot * (1.0 - spot) * 1.2
             + vec3(0.9, 0.95, 1.0) * pow(1.0 - ndv, 3.0) * 0.4) * uBell.x;
       chrome += bell;
@@ -1305,7 +1307,7 @@ vec3 render(vec3 ro, vec3 rd) {
       if (uBell.z > 0.002)                                 // the Lost show: the C lit from inside, brightest at its edges, with a slow spectrum in it
         add += (vec3(1.0, 0.97, 0.92) * (0.10 + 0.9 * rim) + prism(dot(n, vec3(0.4, 0.9, 0.1)) + uTime * 0.07) * 0.35 * (0.3 + rim)) * uBell.z;
       if (uBell.x > 0.002) {                               // the Lost show's bells: a soft spot of light, somewhere new on the C each time
-        vec2 bd = p.xy - vec2(0.0, uOrbC.y) - vec2(2.2 * sin(uBell.y * 1.31), 3.0 * cos(uBell.y * 2.17));
+        vec2 bd = (p.xy - vec2(0.0, uOrbC.y)) / (1.0 + uCB.w) - vec2(2.2 * sin(uBell.y * 1.31), 3.0 * cos(uBell.y * 2.17));
         float spot = exp(-dot(bd, bd) / 4.5);
         add += (vec3(1.0, 0.98, 0.94) * spot * (0.4 + 1.0 * rim) + prism(spot * 1.5 + uBell.y * 0.37) * spot * (1.0 - spot)) * uBell.x;
       }
@@ -1378,6 +1380,8 @@ uniform float uHistRow;
 uniform vec4 uScope;   // display (1 over the scene, 2 on its own), look, colour drift, input gain
 uniform vec4 uTrig;    // seed of the latest beat, seconds since it, kick envelope, beat count
 uniform vec4 uLis;     // Lissajous: cycles across, cycles up, phase, size
+uniform vec4 uShS;     // the Lost show: black behind the trace (amount), from this height up, extra line thickness, (unused)
+uniform vec4 uShQ;     // the Lost show: where the C is (x, y), its size, how far the trace goes behind it
 float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 float hash2(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1412,7 +1416,7 @@ float traceD(vec2 p, float back, float amp, float yc, float asp) {
 
 vec4 scope(vec2 fc) {
   vec2 p = fc / uRes;
-  float asp = uRes.x / uRes.y, px = 1.6 / uRes.y, look = uScope.y, hue = uScope.z;
+  float asp = uRes.x / uRes.y, px = 1.6 / uRes.y * (1.0 + uShS.z), look = uScope.y, hue = uScope.z;
   vec3 c = vec3(0.0);
   float a = 0.0;
   if (look < 0.5) {                                    // Trace
@@ -1534,7 +1538,18 @@ void main() {
   // blended as: this + scene * (1 - alpha); alpha follows the trace's own brightness, so the
   // glow replaces the scene under it instead of piling on top of it and turning white
   float a = max(max(c.r, max(c.g, c.b)), SC.a * 0.5);
-  gl_FragColor = vec4(c, alone ? 1.0 : a);
+  if (alone) a = 1.0;
+  vec2 p = gl_FragCoord.xy / uRes;
+  if (uShQ.w > 0.005) {                              // the trace goes behind the glass C, and comes out at its edges split into colours
+    vec2 dc = (p - uShQ.xy) * vec2(uRes.x / uRes.y, 1.0);
+    float d = length(dc) / max(uShQ.z, 0.001);
+    float gone = smoothstep(1.08, 0.86, d) * uShQ.w, rim = smoothstep(0.86, 1.08, d) * smoothstep(1.9, 1.15, d) * uShQ.w;
+    vec3 sp = 0.5 + 0.5 * cos(6.2832 * (atan(dc.y, dc.x) * 0.318 + d * 0.7 + vec3(0.0, 0.33, 0.67)));
+    c = mix(c, max(c.r, max(c.g, c.b)) * sp * 1.5, rim) * (1.0 - gone);
+    a *= 1.0 - gone;
+  }
+  if (uShS.x > 0.005) a = mix(a, 1.0, uShS.x * smoothstep(uShS.y - 0.05, uShS.y + 0.05, p.y));   // the land goes dark behind it
+  gl_FragColor = vec4(c, a);
 }
 </script>
 
@@ -1643,14 +1658,19 @@ vec3 irLook(vec3 c, vec2 uv) {
 //   uShH = bands of the picture at different exposures, the tape running unevenly, a band broken into slipped blocks, rays of colour thrown out from the C
 //   uShI = the part of the picture that holds: from (y), to (y), softness, on (damage that knows about it stays outside)
 //   uShJ = where the C is on screen (x, y), its size, how far the damage spares it
-//   uShK = the last picture before a cut: burned faintly into what follows, shown behind a rolling picture's seam, (unused), (unused)
+//   uShK = the last picture before a cut: burned into what follows, shown behind a rolling picture's seam, its colours turned (radians), 1 = burned in on top of everything (static too)
+//   uShL = strips torn sideways (amount, which ones), the colours of the bright parts flipped over, the horizontal hold lost
+//   uShM = the picture split into its spectrum (amount, direction), the picture collapsing to a line, echoes of it stacked upward (strength)
+//   uShN = how many echoes, how far apart, the old picture still playing outside the part that holds, the old picture showing inside whatever tears
 uniform float uShOn;
-uniform vec4 uShA, uShB, uShC, uShD, uShE, uShF, uShG, uShH, uShI, uShJ, uShK;
+uniform vec4 uShA, uShB, uShC, uShD, uShE, uShF, uShG, uShH, uShI, uShJ, uShK, uShL, uShM, uShN;
 uniform sampler2D uSnap;
 float shSeam;                                        // the dark bar where a rolling picture wraps
 float shZ;                                           // how much of the damage reaches this part of the picture (1 = all of it)
 float shBk;                                          // this line's block, if its band is broken
 float shOld;                                         // 1 where the picture before the cut is still showing
+float shRip;                                         // how hard this line's strip is torn sideways
+float shLit;                                         // what is left of the picture as it collapses to a line
 vec3 shHue(vec3 c, float a) {                        // turn a colour around the grey axis
   const vec3 k = vec3(0.57735);
   float ca = cos(a), sa = sin(a);
@@ -1679,6 +1699,22 @@ vec3 showLook(vec3 c, vec2 uv) {
   if (uShA.w > 0.0) {                                // colour offset left over from damage: red one way, blue the other
     c.r = mix(c.r, texture2D(uImg, uv + vec2(uShA.w, 0.0)).r, 0.75);
     c.b = mix(c.b, texture2D(uImg, uv - vec2(uShA.w, 0.0)).b, 0.75);
+  }
+  if (shRip > 0.0) {                                 // a torn strip: its colours come apart as it goes
+    c.r = texture2D(uImg, uv + vec2(0.035 * shRip, 0.0)).r;
+    c.b = texture2D(uImg, uv - vec2(0.035 * shRip, 0.0)).b;
+    c *= 1.15;
+  }
+  if (uShM.x > 0.005) {                              // through a prism: the picture spread out into its spectrum, red one way, violet the other
+    vec2 dir = vec2(cos(uShM.y), sin(uShM.y) * asp) * 0.06 * uShM.x * (0.25 + 0.75 * shZ);
+    vec3 acc = vec3(0.0), ws = vec3(0.0);
+    for (int i = 0; i < 6; i++) {
+      float f = float(i) / 5.0;
+      vec3 w = max(1.0 - abs(f - vec3(0.0, 0.5, 1.0)) * 2.0, 0.0);
+      acc += texture2D(uImg, uv + dir * (f - 0.5)).rgb * w; ws += w;
+    }
+    acc /= ws;
+    c = mix(c, acc * 1.08 + (acc - dot(acc, vec3(0.299, 0.587, 0.114))) * 0.45, min(1.0, uShM.x * 3.0));
   }
   if (uShF.z > 0.005) {                              // the three colours drift apart, each on its own path
     vec2 o1 = uShF.z * shZ * 0.03 * vec2(sin(T * 0.9), cos(T * 0.7)), o2 = uShF.z * shZ * 0.03 * vec2(cos(T * 0.6 + 2.0), sin(T * 1.1 + 1.0));
@@ -1718,6 +1754,11 @@ vec3 showLook(vec3 c, vec2 uv) {
     c = mix(c, mix(vec3(dot(h, vec3(0.299, 0.587, 0.114))), h, 1.0 + 0.6 * uShE.y), uShE.y * shZ);
   }
   if (uShE.x > 0.005) c = mix(c, abs(sin(clamp(c, 0.0, 1.0) * 4.7124)), uShE.x * shZ);   // solarized: each colour folds over on its own
+  if (uShL.z > 0.005) {                              // the bright parts flip to their opposite colours; the blacks stay black
+    float hm = smoothstep(0.28, 0.55, dot(c, vec3(0.299, 0.587, 0.114)));
+    vec3 fl = shHue(c, 3.1416);
+    c = mix(c, mix(vec3(dot(fl, vec3(0.299, 0.587, 0.114))), fl, 1.3), uShL.z * hm * shZ);
+  }
   if (uShF.x > 0.005) {                              // rainbow interference: bands that bend around the bright parts of the picture
     // (they follow the picture's own brightness, like oil on water, so they outline what is there)
     float ph = lum * 11.0 + dot(uv, vec2(5.0, 3.0 * sin(T * 0.21))) - T * 1.1 + 1.2 * sin(uv.y * 5.0 + T * 0.6);
@@ -1753,20 +1794,36 @@ vec3 showLook(vec3 c, vec2 uv) {
     }
     c += ry * 0.26 * uShH.w;
   }
+  if (uShM.w > 0.005) {                              // echoes of the picture stacked up the screen, each in its own colour: one horizon becomes several
+    for (int i = 1; i <= 5; i++) {
+      float fi = float(i), wgt = clamp(uShN.x - fi + 1.0, 0.0, 1.0);
+      if (wgt <= 0.0) break;
+      vec3 ec = texture2D(uImg, uv - vec2(0.004 * sin(T * 0.4 + fi), fi * uShN.y)).rgb * uShA.z;
+      ec = shHue(ec, fi * 1.05 + T * 0.1);
+      c = max(c, ec * uShM.w * wgt * pow(0.8, fi - 1.0));
+    }
+  }
   if (uShG.z > 0.005) {                              // the blacks pushed down under the colour, so the colour stands on something
     c = max(c - 0.09 * uShG.z, 0.0) / (1.0 - 0.09 * uShG.z);
     vec3 cc = clamp(c, 0.0, 1.0);
     c = mix(c, cc * cc * (1.6 - 0.6 * cc), 0.75 * uShG.z);
   }
-  if (uShK.x > 0.005) {                              // the picture from before the cut, still burned into the tube
+  if (uShK.x > 0.005 && uShK.w < 0.5) {              // the picture from before the cut, still burned into the tube
     vec3 old = texture2D(uSnap, gl_FragCoord.xy / uDst).rgb;
     c = max(c, old * uShK.x) + old * 0.25 * uShK.x;
   }
-  c *= shSeam;
+  c *= shSeam * shLit;
   if (uShB.x > 0.005) {
     float sn = rHash(floor(fc / 1.5) + vec2(fract(T * 7.3) * 517.0, fract(T * 3.1) * 211.0));
     c = mix(c, vec3(sn * 0.85), uShB.x * 0.85 * (0.12 + 0.88 * shZ));   // (static thins where the picture holds)
   }
+  if (uShK.x > 0.005 && uShK.w > 0.5) {              // ...or burned in hard, in other colours than it had, over the static as well
+    vec3 old = texture2D(uSnap, gl_FragCoord.xy / uDst + vec2(0.003 * sin(T * 0.8), 0.0)).rgb;
+    float ol = dot(old, vec3(0.299, 0.587, 0.114));
+    old = shHue(old, uShK.z) * (0.7 + 0.9 * smoothstep(0.1, 0.6, ol));
+    c = max(c, old * uShK.x) + old * 0.35 * uShK.x;
+  }
+  if (uShM.z > 0.005) c = mix(c, vec3(dot(c, vec3(0.4))) * vec3(0.92, 0.97, 1.0) + 0.25 * shLit * uShM.z, uShM.z * uShM.z * step(0.001, shLit));   // (the line it collapses to runs to white)
   if (uShB.z > 0.005) {                              // the tunnel: the frame closes in on the middle
     float rr = length((uv - 0.5) * vec2(asp * 0.8, 1.0));
     float e = mix(1.25, 0.36, uShB.z);
@@ -1780,11 +1837,12 @@ vec3 showLook(vec3 c, vec2 uv) {
     c = mix(c, vec3(0.7, 0.84, 1.0) * exp(-d * d * 0.5) * fl * len * 0.85, uShC.w);
   }
   c += uShB.w * vec3(1.0, 0.98, 0.96);
+  if (uShM.z > 0.005 && shLit < 0.001) c = vec3(0.0);   // nothing is left outside the line
   return clamp(c * uShD.z, 0.0, 1.0);
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / uDst;
-  shZ = 1.0; shBk = 0.0; shOld = 0.0;
+  shZ = 1.0; shBk = 0.0; shOld = 0.0; shRip = 0.0; shLit = 1.0;
   if (uShOn > 0.5) {
     float T = uShD.x, asp = uDst.x / uDst.y;
     // a rolling picture can bring a new one in behind its seam: what has not wrapped yet is still the old one
@@ -1794,8 +1852,19 @@ void main() {
       vec2 dc = (uv - uShJ.xy) * vec2(asp, 1.0);
       shZ *= 1.0 - uShJ.w * smoothstep(uShJ.z * 1.5, uShJ.z * 0.8, length(dc));
     }
+    if (uShN.z > 0.5 && shZ > 0.5) shOld = 1.0;      // outside the part that has come back, the old picture is still playing
+    if (uShM.z > 0.005) {                            // the picture collapses to a line across the middle, and the line to a point
+      float ch = max(1.0 - uShM.z, 0.006), cw = 1.0 - 0.75 * smoothstep(0.93, 1.0, uShM.z);
+      float yy = (uv.y - 0.5) / ch, xx = (uv.x - 0.5) / cw, ed = 1.5 / (uDst.y * ch);
+      shLit = (1.0 - smoothstep(0.5 - ed, 0.5, abs(yy))) * step(abs(xx), 0.5) * (1.0 + 2.5 * uShM.z * uShM.z);
+      uv = vec2(clamp(xx + 0.5, 0.0, 1.0), clamp(yy + 0.5, 0.0, 1.0));
+    }
     uv.y = fract(uv.y + uShD.y);                     // the picture slips (vertical hold)
     shSeam = abs(uShD.y) > 0.002 ? smoothstep(0.0, 0.035, min(uv.y, 1.0 - uv.y)) : 1.0;
+    if (uShL.w > 0.005) {                            // the horizontal hold goes: the picture leans over and wraps round, a dark bar where it joins
+      uv.x = fract(uv.x + uShL.w * (0.25 + 0.75 * shZ) * ((uv.y - 0.5) * 1.3 + 0.2 + 0.35 * sin(T * 1.7)));
+      shSeam *= mix(1.0, smoothstep(0.0, 0.02, min(uv.x, 1.0 - uv.x)), min(1.0, uShL.w * 8.0));
+    }
     if (uShH.y > 0.005) {                            // the tape runs unevenly: the whole picture leans, breathes and sways
       uv.x += uShH.y * (0.016 * sin(uv.y * 3.1 + T * 1.3) + 0.007 * sin(uv.y * 11.0 - T * 2.9) + 0.02 * (uv.y - 0.5) * sin(T * 0.7));
       uv.y += uShH.y * 0.012 * sin(T * 0.9 + uv.x * 2.0);
@@ -1805,11 +1874,23 @@ void main() {
       float hb = rHash(vec2(bk, floor(T * 7.0)));
       if (hb > 1.0 - 0.6 * uShH.z * shZ) { shBk = hb; uv.x = fract(uv.x + (hb - 0.75) * 0.7 * uShH.z); }
     }
+    if (uShL.x > 0.005 && shZ > 0.02) {              // three strips of the picture torn sideways, a different three each time
+      for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float ry = rHash(vec2(uShL.y, fi + 1.0)), rh = 0.025 + 0.085 * rHash(vec2(uShL.y, fi + 7.0));
+        if (abs(uv.y - ry) < rh) {
+          float ro = rHash(vec2(uShL.y, fi + 13.0)) - 0.5;
+          ro += sign(ro) * 0.15;
+          uv.x = fract(uv.x + ro * 0.6 * uShL.x * shZ); shRip = uShL.x * shZ * (0.4 + abs(ro));
+        }
+      }
+    }
+    if (uShN.w > 0.5 && (shBk > 0.0 || shRip > 0.0)) shOld = 1.0;   // what tears shows the picture that was there before
     if (uShE.w > 0.005) uv = shTrack(uv);
     if (uShB.y > 1.0) uv = (floor(uv * uDst / uShB.y) + 0.5) * uShB.y / uDst;
   }
   vec3 c;
-  if (shOld > 0.5) c = texture2D(uSnap, uv).rgb * shSeam;   // (it rolls away as the new one rolls in)
+  if (shOld > 0.5) c = shHue(texture2D(uSnap, uv).rgb, uShK.z) * shSeam * shLit;   // (it rolls away as the new one rolls in)
   else {
     c = present(uv);
     if (uIR.x > 0.01) c = irLook(c, uv);
@@ -2212,7 +2293,7 @@ function mirrorseaBoot() {
     gl.bindAttribLocation(scopeProg, loc, 'p');
     gl.linkProgram(scopeProg);
     if (!gl.getProgramParameter(scopeProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(scopeProg) || 'link failed');
-    ['uRes', 'uWave', 'uHistRow', 'uScope', 'uTrig', 'uLis'].forEach(function (n) { SU[n] = gl.getUniformLocation(scopeProg, n); });
+    ['uRes', 'uWave', 'uHistRow', 'uScope', 'uTrig', 'uLis', 'uShS', 'uShQ'].forEach(function (n) { SU[n] = gl.getUniformLocation(scopeProg, n); });
     gl.useProgram(scopeProg); gl.uniform1i(SU.uWave, 1); gl.useProgram(prog);
   } catch (e) { scopeProg = null; scopeBroken = true; }
 
@@ -2302,7 +2383,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '81';                                    // shown in Info, to check which version is running
+  var BUILD = '82';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2423,7 +2504,7 @@ function mirrorseaBoot() {
     gl.bindAttribLocation(post, loc, 'p');
     gl.linkProgram(post);
     if (!gl.getProgramParameter(post, gl.LINK_STATUS)) throw new Error('post link failed');
-    ['uIR', 'uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR', 'uShOn', 'uShA', 'uShB', 'uShC', 'uShD', 'uShE', 'uShF', 'uShG', 'uShH', 'uShI', 'uShJ', 'uShK', 'uSnap'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+    ['uIR', 'uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR', 'uShOn', 'uShA', 'uShB', 'uShC', 'uShD', 'uShE', 'uShF', 'uShG', 'uShH', 'uShI', 'uShJ', 'uShK', 'uShL', 'uShM', 'uShN', 'uSnap'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
     gl.useProgram(post); gl.uniform1i(PU.uWaveR, 1); gl.useProgram(prog);
     fbo = gl.createFramebuffer(); fboTex = gl.createTexture();
     useFbo = true;
@@ -3986,13 +4067,15 @@ function mirrorseaBoot() {
       if (sc > best) { best = sc; lag = l; }
     }
     var a1 = ac(lag - 1), b1 = ac(lag), c1 = ac(lag + 1), den = a1 - 2 * b1 + c1;
-    var fl = lag + (den < 0 ? 0.5 * (a1 - c1) / den : 0);
+    // (the fine adjustment is at most one step either way: on a nearly flat curve it could come out
+    // huge or negative, and a beat period of zero or less would keep the loop below going for ever)
+    var fl = lag + (den < 0 ? Math.max(-1, Math.min(1, 0.5 * (a1 - c1) / den)) : 0);
     var bestV = -1, bestPh = 0;
     for (var h = 0; h < Math.floor(fl) * 2; h++) {
       var ph = h / 2, v = 0;
       for (var m = 0; ; m++) {
         var idx = Math.round(GL - 1 - ph - m * fl);
-        if (idx < 1) break;
+        if (!(idx >= 1) || m > GL) break;
         v += sm[idx] + 0.5 * (sm[idx - 1] + sm[Math.min(GL - 1, idx + 1)]);
       }
       if (v > bestV) { bestV = v; bestPh = ph; }
@@ -4379,7 +4462,7 @@ function mirrorseaBoot() {
     var lookIx = scopeLook === SCOPE_LOOKS.length - 1 ? randLook : scopeLook;
     var scopeOn = scopeShow !== 'off' && !scopeBroken;
     var sc4 = [scopeOn ? SCOPE_SHOW.indexOf(scopeShow) : 0, lookIx, SH.on && SH.scopeHue != null ? SH.scopeHue : time * 0.03 + beatEnv * 0.05,
-      Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08)))];
+      Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08))) * (SH.on ? SH.sGain : 1)];
     gl.uniform4f(U.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
     glitch *= Math.exp(-dt * 7);
     var lmode = !logoReady ? 0 : logoMode === 'pixel-sky' ? 1 : 0;
@@ -4402,7 +4485,7 @@ function mirrorseaBoot() {
     // the Prismatic C model: a flat front 0.27 from the middle, small rounded edges, and a
     // cushioned back (uOrbC2.w), about 11% as thick as it is tall (a bit deeper than the model)
     gl.uniform4f(U.uOrbC2, cR + (0.1 - cR) * prisAmt, cT + (0.35 - cT) * prisAmt, paneAmt, prisAmt);
-    gl.uniform4f(U.uCB, CW, CH, studioReady ? prisAmt : 0, 0);
+    gl.uniform4f(U.uCB, CW, CH, studioReady ? prisAmt : 0, SH.on ? SH.cScale - 1 : 0);
     gl.uniform1f(U.uCausOn, causReady ? 1 : 0);
     var sink = 1 - orbAmt;
     gl.uniform4f(U.uOrbC, orbAmt < 0.002 ? 0 : 1,
@@ -4461,6 +4544,9 @@ function mirrorseaBoot() {
       gl.uniform2f(SU.uRes, rw, rh);
       gl.uniform1f(SU.uHistRow, histRow);
       gl.uniform4f(SU.uScope, sc4[0], sc4[1], sc4[2], sc4[3]);
+      var shS = SH.on ? SH.pS : [0, 0, 0, 0], shQ = SH.on && SH.cMask > 0.005 ? showCScreen() : [0.5, 0.5, 0, 0];
+      gl.uniform4f(SU.uShS, shS[0], shS[1], shS[2], 0);
+      gl.uniform4f(SU.uShQ, shQ[0], shQ[1], shQ[2], shQ[3] * (SH.on ? SH.cMask : 0));
       gl.uniform4f(SU.uTrig, trigSeed, time - trigAt, beatEnv, trigCount);
       lisPh = (lisPh + dt * (0.5 + 2.5 * mid)) % 6.2832;
       gl.uniform4f(SU.uLis, LIS[lisIx][0], LIS[lisIx][1], lisPh, 0.3 + 0.05 * beatEnv);
@@ -4635,7 +4721,21 @@ function mirrorseaBoot() {
     // middle one grows until it is the scene itself: a way into the hall, or out of it.
     // (sz is how many pictures fit across; the Lost show turns it, and it is 3 otherwise)
     ['Mirror dive',
-     "setFunction({ name: 'mirrorc', type: 'coord', inputs: [{ type: 'float', name: 'n', default: 3 }],\n  glsl: 'return 1.0 - abs(mod((_st - 0.5) * n + 0.5, 2.0) - 1.0);' })\nsrc(s0)\n  .mirrorc(() => window.sz || 3)\n  .scale(() => 1 + kick * 0.03)\n  .blend(src(o0).scale(() => 1.04 + kick * 0.03), 0.22)\n  .out()"]
+     "setFunction({ name: 'mirrorc', type: 'coord', inputs: [{ type: 'float', name: 'n', default: 3 }],\n  glsl: 'return 1.0 - abs(mod((_st - 0.5) * n + 0.5, 2.0) - 1.0);' })\nsrc(s0)\n  .mirrorc(() => window.sz || 3)\n  .scale(() => 1 + kick * 0.03)\n  .blend(src(o0).scale(() => 1.04 + kick * 0.03), 0.22)\n  .out()"],
+    ['Mirror corridor',
+     "// a corridor walled with mirrors of the picture; the picture itself is the door at the far end\n" +
+     "setFunction({ name: 'corridor', type: 'coord', inputs: [{ type: 'float', name: 'door', default: 0.25 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'n', default: 2 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }],\n" +
+     "  glsl: 'vec2 p = _st - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; if (r <= door) return p / door + 0.5; float s = 1.0 - abs(mod(n * 0.5 / r + z, 2.0) - 1.0); return abs(p.x) > abs(p.y) ? vec2(s, 0.5 + 0.5 * p.y / abs(p.x)) : vec2(0.5 + 0.5 * p.x / abs(p.y), s);' })\n" +
+     "setFunction({ name: 'hallshade', type: 'color', inputs: [{ type: 'float', name: 'door', default: 0.25 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }],\n" +
+     "  glsl: 'vec2 p = gl_FragCoord.xy / resolution - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; if (r <= door) return _c0; float dp = clamp((r - door) / max(1.0 - door, 0.001), 0.0, 1.0); float sh = 0.16 + 0.84 * smoothstep(0.0, 0.6, dp); float fr = exp(-abs(r - door) * 140.0); float cn = exp(-abs(abs(p.x) - abs(p.y)) * 220.0) * dp; vec3 pr = 0.5 + 0.5 * cos(6.2832 * (0.35 / r + z * 0.5 + vec3(0.0, 0.33, 0.67))); return vec4(_c0.rgb * sh + pr * (fr * 0.9 + cn * 0.22), _c0.a);' })\n" +
+     "setFunction({ name: 'lighter', type: 'combine', inputs: [{ type: 'float', name: 'amount', default: 0.8 }],\n  glsl: 'return vec4(max(_c0.rgb, _c1.rgb * amount), 1.0);' })\n" +
+     "var V = (k, d) => () => (window.sv && window.sv[k] != null ? window.sv[k] : (typeof d === 'function' ? d() : d))\n" +
+     "var hall = () => src(s0).corridor(V('door', 0.25), V('z', () => time * 0.4), V('n', 2), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)))\n" +
+     "hall()\n" +
+     "  .hallshade(V('door', 0.25), V('z', () => time * 0.4), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)))\n" +
+     "  .add(hall().diff(hall().scrollX(0.004).scrollY(0.002)).color(4.5, 4.5, 4.5).saturate(3), V('edge', 0))\n" +
+     "  .lighter(src(o0).scale(() => 1.03 + kick * 0.02).hue(0.012), V('trail', 0.5))\n" +
+     "  .out()"]
   ];
   HYDRA_PRESETS.forEach(function (pr, i) {
     var o = document.createElement('option'); o.value = String(i); o.textContent = (i + 1) + '  ' + pr[0];
@@ -5359,13 +5459,15 @@ function mirrorseaBoot() {
      freeze, repeated frames, a flash). It also holds composed camera shots, gives each
      section one palette of its own, lets the bass lift the land, and puts a glint on the
      glass for each bell.
-     There are five cuts. The show is the fifth (planB80): the fourth from more points of
-     view, with scenes that turn into one another. The fourth (planB76, build 79) is the
-     third with its best moments pushed. The third (planB75) is the first cut's range of
-     colour and effects, the second's camera and bell light, and more ways for the signal to
-     go wrong. The app keeps the first (planB73), the second (planRecut, the spare one), the
-     third and the fourth for comparison: the show button steps through On, Fourth cut,
-     Third cut, Second cut, First cut, Off. The website plays the show.
+     There are six cuts. The show is the sixth (planB82): the fifth with its effects causing
+     one another and its camera travelling instead of tipping the world over. The fifth
+     (planB80, build 81) is the fourth from more points of view, with scenes that turn into
+     one another. The fourth (planB76, build 79) is the third with its best moments pushed.
+     The third (planB75) is the first cut's range of colour and effects, the second's camera
+     and bell light, and more ways for the signal to go wrong. The app keeps the first
+     (planB73), the second (planRecut, the spare one), the third, the fourth and the fifth
+     for comparison: the show button steps through On, Fifth cut, Fourth cut, Third cut,
+     Second cut, First cut, Off. The website plays the show.
      The song was measured ahead of time (tools/lost_show_features.py in the repository):
      loudness in five bands twenty times a second, the off-beat bass hits, and each bell. Everything
      else reacts to the music live, as always. Nothing here is saved: when the show stops
@@ -5374,11 +5476,11 @@ function mirrorseaBoot() {
   var SH = { on: false, want: true, data: null, loading: false, snap: null,
              ctLast: -1, ctAt: 0, tPrev: -1, t: 0, sec: -1, hold: false, slot: -1, offHit: false,
              sceneCur: -1, blendT: 5, bars: false, hydKey: null, bendT: -1, rev: false,
-             ver: 'b80', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], pG: [0, 0, 0, 0], pH: [0, 0, 0, 0], pI: [0, 0, 0, 0], pJ: [0.5, 0.5, 0, 0], pK: [0, 0],
+             ver: 'b82', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], pG: [0, 0, 0, 0], pH: [0, 0, 0, 0], pI: [0, 0, 0, 0], pJ: [0.5, 0.5, 0, 0], pK: [0, 0, 0, 0], pL: [0, 0, 0, 0], pM: [0, 0, 0, 0], pN: [0, 0, 0, 0], pS: [0, 0, 0, 0], sGain: 1, cMask: 0, cScale: 1, ripSeed: 1,
              camU: [0, 1.9, 0, 0, 0.03, 1.45, 1.78, 0, 4.9, 21], cRay: 0, cClear: 0, hero: null, objK: 1, snapNow: false, snapTex: null, snapHas: -1, snapWant: -1, cglow: 0, cam: null, heave: 1, scopeHue: null, bellAmt: 0, bellSeed: 0, bellE: 0, bellIx: 0, burstE: 0 };
   try { if (LS.getItem('mirrorsea.lostShow') === 'off') SH.want = false; } catch (e) {}
-  var SHOW_CUTS = { b80: planB80, b76: planB76, b75: planB75, b74: planRecut, b73: planB73 };
-  try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut4'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
+  var SHOW_CUTS = { b82: planB82, b80: planB80, b76: planB76, b75: planB75, b74: planRecut, b73: planB73 };
+  try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut5'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
   var PALE = [0.8, 0.86, 0.95], DEEP = [0.2, 0.42, 1.0];
   // scenes: 0 Chrome Lagoon, 1 Golden Hour City, 2 Violet Mesa, 3 Mercury Dawn, 4 Neon Skyline,
   //         5 Emerald Midnight, 6 Prism Void (7 is the Color Bars)
@@ -5438,6 +5540,7 @@ function mirrorseaBoot() {
     showButtons();
   }
   function showEnd() {
+    window.sv = null;
     SH.on = false; SH.hold = false; SH.bars = false; SH.cam = null; SH.heave = 1; SH.scopeHue = null; SH.bellAmt = 0;
     var sn = SH.snap; SH.snap = null;
     KNOB_SPECS.forEach(function (k) { if (k.id !== 'scene') k.set(k.v); });   // every effect back to its knob
@@ -5457,24 +5560,26 @@ function mirrorseaBoot() {
     showButtons();
   }
   function showButtons() {
-    $('showBtn').textContent = 'Lost show: ' + (!SH.want ? 'Off' : SH.ver === 'b73' ? 'First cut' : SH.ver === 'b74' ? 'Second cut' : SH.ver === 'b75' ? 'Third cut' : SH.ver === 'b76' ? 'Fourth cut' : 'On');
+    $('showBtn').textContent = 'Lost show: ' + (!SH.want ? 'Off' : SH.ver === 'b73' ? 'First cut' : SH.ver === 'b74' ? 'Second cut' : SH.ver === 'b75' ? 'Third cut' : SH.ver === 'b76' ? 'Fourth cut' : SH.ver === 'b80' ? 'Fifth cut' : 'On');
     $('showBtn').classList.toggle('on', SH.want);
     $('vShow').textContent = SH.want ? 'Show: On' : 'Show: Off';
     $('vShow').setAttribute('aria-pressed', SH.want ? 'true' : 'false');
   }
   function toggleShow() {
-    // the app steps through: the show, its four earlier cuts (kept for comparison), off
+    // the app steps through: the show, its five earlier cuts (kept for comparison), off
     if (VISIT) SH.want = !SH.want;
-    else if (!SH.want) { SH.want = true; SH.ver = 'b80'; }
+    else if (!SH.want) { SH.want = true; SH.ver = 'b82'; }
+    else if (SH.ver === 'b82') SH.ver = 'b80';
     else if (SH.ver === 'b80') SH.ver = 'b76';
     else if (SH.ver === 'b76') SH.ver = 'b75';
     else if (SH.ver === 'b75') SH.ver = 'b74';
     else if (SH.ver === 'b74') SH.ver = 'b73';
     else SH.want = false;
     SH.tPrev = -1;
-    try { LS.setItem('mirrorsea.lostShow', SH.want ? 'on' : 'off'); LS.setItem('mirrorsea.lostShowCut4', SH.ver); } catch (e) {}
+    try { LS.setItem('mirrorsea.lostShow', SH.want ? 'on' : 'off'); LS.setItem('mirrorsea.lostShowCut5', SH.ver); } catch (e) {}
     showButtons();
     if (!VISIT) setStatus(!SH.want ? 'Lost show off: Lost plays with your own settings.' :
+      SH.ver === 'b80' ? 'Lost show, fifth cut (build 81), kept for comparison.' :
       SH.ver === 'b76' ? 'Lost show, fourth cut (build 79), kept for comparison.' :
       SH.ver === 'b75' ? 'Lost show, third cut (build 75), kept for comparison.' :
       SH.ver === 'b73' ? 'Lost show, first cut (build 73), kept for comparison.' : SH.ver === 'b74' ? 'Lost show, second cut (build 74, the spare one), kept for comparison.' :
@@ -6042,8 +6147,8 @@ function mirrorseaBoot() {
      brings the new one in behind its seam, the colours slam together on a downbeat, a glass
      object fills the frame and the frosted bar is the view through it, and in the climax the
      scene is found to be one room of a mirror hall that the camera then falls back into. */
-  function planB80(t, g, ai, s) {
-    var q = planB76(t, g, ai, s, { noGap33: true }), k, x, e, r, d, ph, PI = Math.PI;
+  function planB80(t, g, ai, s, o) {
+    var q = planB76(t, g, ai, s, { noGap33: true }), k, x, e, r, d, ph, PI = Math.PI, nx = o && o.x82;   // (nx: the sixth cut does these parts its own way)
     var bn = Math.floor((t - 0.26) / 2) + 1;
     var kk = fe('kick', t);
     var SKIM = { y: 0.75, yaw: 0.36, pitch: 0.09, focal: 1.2, cDist: 15, cY: 4.2, drift: 0.5 },
@@ -6070,8 +6175,8 @@ function mirrorseaBoot() {
       break;
     case 3:
       ghost(bar(25), 0.9, 3.5);
-      rollIn(bar(33), 0.7);
-      if (bn < 33) {                                  // the horizon tips up on end, holds, and goes on over until the city hangs from the sky
+      if (!nx) rollIn(bar(33), 0.7);
+      if (bn < 33) { if (nx) break;                                  // the horizon tips up on end, holds, and goes on over until the city hangs from the sky
         e = sm(bar(27), bar(29), t); r = (PI / 2) * (e + sm(bar(31), bar(33), t));
         q.cam = shot({ y: mixn(0.75, 1.7, e), yaw: 0.36 * (1 - e), pitch: 0.09, focal: mixn(1.2, 1.0, e), cDist: 15, cY: 4.4, drift: 0.4, roll: r });
         q.con = 0.4 * e; q.blk = 0.35 + 0.35 * e;
@@ -6085,7 +6190,7 @@ function mirrorseaBoot() {
         e = sm(bar(35), bar(37), t);
         q.cam = shot({ y: 0.8, pitch: mixn(0.1, 1.0, e), focal: mixn(1.0, 0.8, e), cDist: mixn(16, 2.6, e), cY: 4.8, drift: 0.2 });
         q.cglow = 1.2; q.rays = 0.7 * e; q.scope = 'off'; q.mix = 0.08;
-      } else if (bn < 39) {                           // the land going by sideways, like from a train
+      } else if (bn < 39 && !nx) {                    // the land going by sideways, like from a train
         q.cam = shot({ x: -3, y: 1.1, yaw: 1.35, pitch: 0.07, focal: 1.0, drift: 0.3 });
         q.smear = 0.6; q.xband = 0.5; q.scope = 'off';
       } else q.cam = shot(SKIM);
@@ -6120,7 +6225,7 @@ function mirrorseaBoot() {
       break;
     case 6:
       q.blk = 0.5;
-      if (bn >= 51 && bn < 53) {                      // banking hard over the buckling land, one way and then the other
+      if (bn >= 51 && bn < 53 && !nx) {               // banking hard over the buckling land, one way and then the other
         x = bn < 52 ? 1 : -1;
         q.cam = shot({ y: 0.9, yaw: -0.3 * x, pitch: 0.08, focal: 1.1, cDist: 13, cY: 4.4, drift: 0.5, roll: 0.65 * x });
       } else if (bn >= 53 && bn < 57) {               // the vortex turns the camera right over, once, faster as it goes
@@ -6141,7 +6246,7 @@ function mirrorseaBoot() {
       break;
     case 9:
       slam(bar(81)); q.blk = 0.5;
-      if (bn >= 83 && bn < 85) {                      // banking from side to side
+      if (bn >= 83 && bn < 85 && !nx) {               // banking from side to side
         x = Math.cos((t - bar(83)) * PI / 2);
         q.cam = shot({ y: 2.6, yaw: 0.3 * x, pitch: 0.04, focal: 1.2, cDist: 16, cY: 4.6, drift: 0.4, roll: 0.5 * x });
       } else if (bn >= 85 && bn < 87) {               // looking back at the C as it is left behind
@@ -6166,7 +6271,7 @@ function mirrorseaBoot() {
       break;
     case 12:                                          // underwater, as it was; the tape sways, and one thing drifts through
       q.wow = 0.6; q.blk = 0;
-      if (bn >= 109) {
+      if (bn >= 109 && !nx) {
         x = (t - bar(109)) / 8;
         q.hero = { x: mixn(6, -4.5, x), y: 2.6 + 0.4 * Math.sin(t * 0.5), z: 6.5, r: 1.3 * Math.min(1, 5 * x, 5 * (1 - x)), kind: 6, thru: 1 };
       }
@@ -6181,6 +6286,7 @@ function mirrorseaBoot() {
       break;
     case 14: r = sm(bar(121), bar(128), t); q.blk = 0.9; q.con = 0.4; q.bright *= 0.88; q.rays = 0.5 * r; break;
     case 15:
+      if (nx) break;
       ph = Math.floor((bn - 129) / 2);
       slam(256.2); q.blk = 0.6;
       if (ph === 0) q.rays = 0.5;
@@ -6221,6 +6327,183 @@ function mirrorseaBoot() {
     if (calm && q.cam) q.cam.roll = 0;
     return q;
   }
+  /* The sixth cut (build 82): the fifth, with its effects made to cause one another, and its
+     camera made to travel instead of turning the world on its side. The glass changes the
+     picture: when a piece of it goes by, the picture stays split into its spectrum. At the
+     first drop the song's own wave grows until it is bigger than the land, the land goes dark
+     behind it, and for two bars there is only a country made of its lines; then the ground
+     comes back up from the bottom of the picture and it is somewhere else. Nothing flips to
+     its negative any more: the off-beat hits tear strips out of the picture, and the bright
+     parts flip colour while the blacks stay black. The signal fails in more ways that lead
+     somewhere: the hold slips and catches, the picture leans over, the old picture goes on
+     playing in the part that has not come back yet, and twice the whole picture collapses to
+     a line that the next thing opens out of. In the climax the C stands in the sea as tall as
+     a tower and we fly through it; the other side is the neon water, which turns out to be
+     the door at the end of a corridor of mirrors; we fly down the corridor and the door opens
+     on the C. */
+  function planB82(t, g, ai, s) {
+    var q = planB80(t, g, ai, s, { x82: true }), k, x, e, r, d, ph, n, i, PI = Math.PI;
+    var bn = Math.floor((t - 0.26) / 2) + 1, bp = (t - bar(bn)) / 2;
+    var kk = fe('kick', t), be = s.bellE || 0;
+    var TOP = { y: 13, pitch: -0.75, focal: 1.0, drift: 0.3 };
+    function ghost(at, amt, len, hue) {               // the last picture before a cut, burned hard into what follows, in other colours
+      if (t >= at - 1 && t < at + len) { q.snap = at; q.burnHue = hue; q.burnHard = 1; q.burn = t >= at ? amt * Math.pow(1 - (t - at) / len, 1.3) : 0; }
+    }
+    function slips(t0, t1, every, amt) {              // the vertical hold slips and catches, one way and then the other
+      if (calm || t < t0 || t >= t1) return 0;
+      x = (t - t0) / every; i = Math.floor(x); x -= i;
+      return amt * Math.pow(1 - x, 3) * (i % 2 ? -1 : 1);
+    }
+    // the off-beat hits no longer flip the picture to its negative: they tear strips out of it,
+    // and the bright parts flip to their opposite colours while the blacks stay where they are
+    if (q.hitInv) { q.hitRip = 1.0; q.hitFlip = 0.8; }
+    q.hitInv = 0; q.inv = 0;
+    switch (q.sec) {
+    case 3:
+      if (bn < 27) {                                  // the drop: the glass that hung there goes by us, and the picture stays in the colours it made
+        d = t - bar(25);
+        if (d < 0.7) { x = d / 0.7; q.hero = { x: mixn(0.9, 2.1, x), y: mixn(1.4, 1.0, x), z: mixn(2.8, -1.6, x), r: 1.5, kind: 3, thru: 1 }; }
+        q.split = 1.3 * Math.exp(-d * 0.8); q.splitA = 0.3 + 0.4 * d; q.blk = 0.8; q.con = 0.35;
+      } else if (bn < 33) {
+        // the wave: it grows until it is bigger than the land (27, 28), the land goes dark behind it from the
+        // sky down, and for two bars (29, 30) there is nothing but a country made of its lines, coming at us and
+        // leaving every colour behind it; then (31, 32) the ground comes back up from the bottom, and it is a new place
+        k = sm(bar(27), bar(29), t); e = sm(bar(31), bar(33) - 0.4, t);
+        q.scope = 'overlay'; q.look = bn < 29 ? 1 : 2;
+        q.sgain = bn < 29 ? 1 + 1.6 * k : mixn(1.7 + 0.7 * g, 1.4, e); q.sthick = 0.4 * k * (1 - 0.5 * e);
+        q.scopeHue = 0.11 * t;                        // (its lines turn through every colour as they come)
+        q.cover = [1, e > 0 ? mixn(-0.12, 1.2, e) : mixn(1.2, -0.12, k)];
+        if (bn >= 29) { q.scene = 2; q.cut = 0; q.cam = shot({ y: 1.3, pitch: 0.06, focal: 1.0, cDist: 26, cY: 5.4, drift: 0.3 }); q.speed = 1.8; }
+        q.trails = (0.22 + 0.15 * k) * (1 - 0.5 * e); q.hue = mixn(0.9, 0.6, e); q.after = 0.25; q.linger = 0.5;
+        q.feed = 0.22 * k * (1 - 0.7 * e); q.fzoom = 0.55; q.fspin = 0.05;
+        q.cyc = 0; q.colz = 0; q.hitSol = 0; q.sol = 0; q.tunnel = 0; q.bend = mixn(q.bend, 0.05 + 0.1 * g, k); q.mix = mixn(q.mix, 0, k);
+        q.intf *= 1 - k; q.bleed = mixn(0.6, 0.3, k); q.warp = 0;
+        q.hitRip = 0.9; q.blk = 0.6 + 0.4 * k; q.con = 0.4; q.glow = 0.4;
+      } else if (bn >= 37 && bn < 39) {               // skimming past one enormous piece of glass; when it has gone by, the picture is still split
+        x = (t - bar(37)) / 4;
+        q.cam = shot({ y: 1.3, yaw: 0.5, pitch: 0.12, focal: 0.95, cDist: 40, cY: 6, drift: 0.2 });
+        q.hero = { x: 5.2, y: 3.6, z: mixn(26, -5.5, x), r: 4.2, kind: 8, thru: 1 };
+        q.scope = 'off'; q.mix = 0.05; q.bend = 0.05; q.split = 1.3 * sm(0.5, 0.85, x); q.splitA = 0.2;
+      } else if (bn === 39) { q.split = 1.3 * (1 - 0.6 * bp); q.splitA = 0.2 + bp; }
+      break;
+    case 4:
+      if (t >= 80.3) {                                // the crystal stands clear of the emblem, to one side
+        e = sm(80.3, bar(45), t);
+        q.hero = { x: mixn(-3.6, -2.3, e), y: 3.0, z: mixn(10, 4.4, e), r: 2.2, kind: 8, thru: 1 };
+        if (t >= bar(45) - 1) q.snap = bar(45);
+      }
+      break;
+    case 5:                                           // the first place comes back from the top of the picture down; below the line the clearing is still playing, in pieces
+      x = sm(bar(45), bar(47) - 0.6, t);
+      if (x < 1 && !calm) { q.snap = bar(45); q.under = 1; q.zone = [1.1 - 1.36 * x, 1.5, 0.02]; q.brk = 0.9; q.track = Math.max(q.track, 1.5); }
+      break;
+    case 6:
+      if (bn < 53) {                                  // something huge and dark crosses the storm of colour, with the storm inside it
+        x = (t - bar(49)) / 8;
+        q.hero = { x: mixn(4.6, -3.6, x), y: 3.0 + 0.3 * Math.sin(t * 0.7), z: mixn(11, 6.5, x), r: 3.0 * Math.min(1, x * 8, (1 - x) * 8), kind: 8, thru: 1 };
+        q.mix = 0.1; q.bend = 0.12 + 0.2 * g; q.loop = 0.3;
+      } else if (bn >= 57) {
+        // the stripes do not just sit there: the hold slips and catches, harder every bar; the picture leans
+        // over; it comes apart into its spectrum; and on the last beat the whole of it collapses to a line
+        k = sm(bar(57), bar(61), t);
+        q.vshift += slips(bar(57), bar(61) - 0.5, 1.0, 0.08 + 0.3 * k);
+        q.hskew = 0.9 * k * k; q.split = 1.5 * k; q.splitA = 1.57;
+        q.collapse = sm(bar(61) - 0.42, bar(61) - 0.04, t);
+      }
+      break;
+    case 7:                                           // the test pattern opens out of that line; at the end it collapses to the one that is left in the dark
+      q.collapse = Math.max(1 - sm(bar(61), bar(61) + 0.3, t), sm(bar(65) - 0.5, bar(65) - 0.03, t));
+      q.vshift += slips(bar(61) + 1, bar(63), 2.0, 0.2);
+      break;
+    case 8:
+      if (t >= bar(71) - 1) ghost(bar(71), 1.1, 4.5, 2.6);   // the rings stay on the tube, in other colours, over the static the C comes out of
+      if (t >= bar(71)) q.cmask = 1;                  // the wave goes behind the glass, and comes out at its edges in separate colours
+      if (t >= bar(77)) {                             // the riser pulls the three colours further and further apart; the drop slams them together
+        r = sm(bar(77), 159.6, t);
+        q.hyd = null; q.slit = 0; q.feed = 0.12 * r; q.sol = 0.12 * r * r; q.after = 0.22; q.trails = 0.22; q.mix = 0.1; q.bend = 0.15 * r;
+        q.drift = 0.5 * r + 2.2 * r * r; q.bleed = 0.4; q.intf = 0.15 * r;
+        if (t >= bar(78)) q.scope = 'off';            // nothing but the three of it, coming apart
+      }
+      break;
+    case 9:
+      if (bn >= 83 && bn < 85) {                      // down until the water is all there is, going by underneath
+        e = sm(bar(83), bar(85), t);
+        q.cam = shot({ y: mixn(1.8, 0.45, e), pitch: mixn(0.02, -0.24, e), focal: mixn(1.0, 1.5, e), cDist: 30, cY: 6, drift: 0.2 });
+        q.speed = 1.3 + 1.3 * e;
+      }
+      break;
+    case 11:
+      if (bn >= 101) {                                // down out of the sky and in between the lines of light, lower and faster, until we go under
+        e = sm(bar(101), bar(105) - 0.2, t);
+        q.cam = shot({ y: mixn(13, 0.5, e), pitch: mixn(-0.75, 0.0, Math.pow(e, 0.7)), focal: mixn(1.0, 0.8, e), drift: 0.3 * (1 - e), roll: 0.887 * (1 - e) });
+        q.hyd = [4, 'screen']; q.scope = 'off'; q.colz = 0.3; q.pal = 2; q.speed = 1 + 1.6 * e;
+      }
+      ghost(bar(105), 1.0, 6, 1.8);
+      break;
+    case 12:                                          // the lines of light are still on the tube when we are under the water
+      ghost(bar(105), 1.0, 6, 1.8);
+      if (t >= bar(113) - 1) ghost(bar(113), 1.1, 6, 2.4);
+      break;
+    case 13:
+      // the camera does not move. Every bell leaves another horizon above the last, in its own colour,
+      // and the emblem with it, until the sky is ruled with them
+      ghost(bar(113), 1.1, 6, 2.4);
+      n = 0; r = SH.data.bells;
+      for (i = 0; i < r.length && r[i][0] <= t; i++) if (r[i][0] >= bar(113)) n++;
+      q.echo = 0.6 + 0.4 * be; q.echoN = Math.min(5, 0.4 + n / 6); q.echoD = 0.04 + 0.022 * sm(bar(113), bar(121), t);
+      k = sm(bar(113), bar(121), t);
+      q.hero = { x: mixn(-3.2, -2.1, k), y: 3.0, z: mixn(8, 4.2, k), r: 2.1, kind: 8, thru: 1 };
+      break;
+    case 14: k = 1 - sm(bar(121), bar(124), t); if (k > 0) { q.echo = 0.7 * k; q.echoN = 5; q.echoD = 0.062 + 0.05 * (1 - k); } break;   // and they drift up and away
+    case 15:
+      ph = Math.floor((bn - 129) / 2);
+      d = t - 256.2; if (d < 1.5) q.drift += 5 * Math.exp(-d * 5);
+      q.blk = 0.6;
+      if (ph < 2) {
+        // the C stands in the sea ahead, as tall as a tower. We go straight at it, rising, for four bars;
+        // its edges leave the picture, and we pass through the middle of it
+        x = Math.min(1, d / (bar(133) - 256.2));
+        e = 4 * 3.6 + 0.4; r = 44 * Math.pow(1 - x, 1.15) - 1.5 * x; k = mixn(2.6, e, sm(0, 0.85, x));
+        q.scene = 1; q.cut = 0; q.logo = 'glass3d'; q.cscale = 3.6; q.cmask = 1;
+        q.cam = shot({ x: -2.4 * sm(0.25, 0.85, x), y: k, pitch: Math.atan2(e - k, Math.max(r, 9)) * 0.85, focal: 0.85, cDist: r, cY: e, cTurn: 0, drift: 0.05 });
+        q.cglow = mixn(1.4, 0.15, sm(0.2, 0.65, x)); q.rays = 0.6 * (1 - sm(0.3, 0.7, x)); q.bright = 0.8; q.con = 0.7; q.blk = 0.9; q.colz = 0; q.feed = 0;
+        k = 0.5 * (1 - sm(0.2, 0.6, x));              // the nearer it comes, the less stands between us and it
+        q.hitSol = 0.3; q.bend *= k; q.mix *= k; q.burst *= 2 * k; q.speed = 1.4 + 1.2 * x;
+      } else if (ph === 2) {                          // through: the other side is the water from above, in lines of light, and the picture is still in the glass's colours
+        d = t - bar(133); x = sm(bar(134), bar(135), t);
+        q.scene = 5; q.cut = 0; q.cam = shot({ y: 13, pitch: -0.75, focal: 1.0, drift: 0.3, roll: 0.2 * d });
+        q.hyd = [17, 'screen']; q.hv = { door: 1, z: 0, n: 2, ox: 0, oy: 0, edge: 1, trail: 0 };
+        q.split = 1.9 * Math.exp(-d * 0.8); q.splitA = 1.2 + 0.3 * d;
+        q.feed = 0.6 * x; q.fzoom = 0.6; q.fspin = 0.3 * x;
+      } else if (ph < 6) {
+        // ...which is the door at the far end of a corridor of mirrors: it draws away from us (135, 136),
+        // and then we fly down the corridor, faster all the time, until the door comes up and opens on the C
+        q.logo = 'glass3d'; q.hyd = [17, 'screen'];
+        q.con = 0.5; q.bend = 0.05; q.mix = 0; q.trails = 0.12; q.after = 0.12; q.burst = 0.2; q.sol = 0; q.warp = 0; q.feed = 0;
+        q.slit = 0; q.track = 0.3; q.blk = 1; q.smear = 0.4;
+        if (ph === 3) {
+          d = t - bar(135); e = sm(bar(135), bar(137) - 0.5, t);
+          q.scene = 5; q.cut = 0; q.cam = shot({ y: 13, pitch: -0.75, focal: 1.0, drift: 0.3, roll: 0.2 * (t - bar(133)) });
+          q.colz = 0.3; q.pal = 2; q.cyc = 0.3; q.intf = 0.3; q.drift = 0.3;
+          q.feed = 0.6 * (1 - sm(0, 1.4, d)); q.fzoom = 0.6; q.fspin = 0.3;
+          q.hv = { door: Math.exp(Math.log(0.17) * e), z: 0.3 * d * e, n: 2, ox: 0.05 * e * Math.sin(d * 0.9), oy: 0.035 * e * Math.sin(d * 1.3 + 1), edge: 1, trail: 0.5 * e };
+        } else {
+          d = t - bar(137); x = d / 8;
+          q.scene = 6; q.cut = 0; q.cam = shot({ y: 2.4, pitch: 0.25, focal: 1.3, cDist: 8, cY: 4.2, drift: 0.15 });
+          q.colz = 0; q.cglow = 1.2; q.bright = 0.8; q.con = 0.7; q.cyc = 0.35; q.hitSol = 0.35; q.intf = 0.3;
+          q.hv = { door: 0.17 * Math.exp(Math.log(1 / 0.17) * Math.pow(x, 2.4)), z: 1.2 + 0.6 * d + 0.1 * d * d + 0.04 * kk, n: 2,
+                   ox: 0.05 * (1 - x) * Math.sin((d + 4) * 0.9), oy: 0.035 * (1 - x) * Math.sin((d + 4) * 1.3 + 1), edge: 0.15 * (1 - x), trail: 0.55 * (1 - sm(0.82, 1, x)) };
+        }
+      } else {                                        // arriving: the C right up against the glass of the screen
+        k = sm(bar(141), bar(145), t);
+        q.cam = shot({ y: 2.4, pitch: 0.25, focal: mixn(1.3, 1.5, k), cDist: mixn(8, 6.0, k), cY: 4.2, drift: 0.2 });
+        q.rays = 0.8;
+      }
+      break;
+    }
+    if (calm && q.cam) q.cam.roll = 0;
+    return q;
+  }
   function showStep(dt, now) {
     var act = SH.want && isLost() && (!VISIT || V.started);
     if (act && !SH.data) { showLoad(); act = false; }
@@ -6236,7 +6519,7 @@ function mirrorseaBoot() {
     if (VISIT && !V.dockAt && t > V.song.drop + 2.5) { V.dockAt = now / 1000; V.showDock(); }   // the links, once the kick is in
     var s = SH;
     var g = fe('growl', t), ai = fe('air', t);        // the bass growl and the air (hats, risers), 0 to 1
-    var q = (SHOW_CUTS[s.ver] || planB80)(t, g, ai, s), k2;
+    var q = (SHOW_CUTS[s.ver] || planB82)(t, g, ai, s), k2;
     if (s.dbg) for (k2 in s.dbg) q[k2] = s.dbg[k2];   // for testing: hold any part of the plan
     s.sec = q.sec;
     showReveal(q.rev, t, now / 1000);
@@ -6275,7 +6558,15 @@ function mirrorseaBoot() {
     // the last finished frame before a cut, for what follows to be burned over or rolled in behind
     if (q.snap != null && t < q.snap) { s.snapWant = q.snap; s.snapNow = true; }
     var has = q.snap != null && s.snapHas === q.snap && t >= q.snap && !calm;
-    s.pK = [has ? (q.burn || 0) : 0, has && q.wipe ? 1 : 0];
+    s.pK = [has ? (q.burn || 0) : 0, has && q.wipe ? 1 : 0, q.burnHue || 0, q.burnHard ? 1 : 0];
+    if (s.offHit) s.ripSeed = (s.ripSeed + 1.618) % 97;   // each off-beat hit tears a different three strips
+    var hb2 = calm ? 0 : s.burstE;
+    s.pL = [calm ? 0 : Math.min(1.5, (q.rip || 0) + (q.hitRip || 0) * hb2), q.ripSeed != null ? q.ripSeed : s.ripSeed, Math.min(1, (q.flip || 0) + (q.hitFlip || 0) * hb2), calm ? 0 : (q.hskew || 0)];
+    s.pM = [q.split || 0, q.splitA || 0, calm ? 0 : (q.collapse || 0), q.echo || 0];
+    s.pN = [q.echoN || 0, q.echoD || 0.05, has && q.under === 1 ? 1 : 0, has && q.under === 2 ? 1 : 0];
+    s.pS = q.cover ? [q.cover[0], q.cover[1], q.sthick || 0, 0] : [0, 0, q.sthick || 0, 0];
+    s.sGain = q.sgain || 1; s.cMask = q.cmask || 0; s.cScale = q.cscale || 1;
+    window.sv = q.hv || null;                         // for the show's own Hydra code (the mirror corridor)
     if (jump) s.snapHas = -1;
     s.heave = q.heave || 1; s.scopeHue = q.scopeHue == null ? null : q.scopeHue;
     // frames repeated at a sixteenth note: draw only the first frame of each slot
@@ -6299,8 +6590,21 @@ function mirrorseaBoot() {
     gl.uniform4f(PU.uShF, s.pF[0], s.pF[1], s.pF[2], s.pF[3]);
     gl.uniform4f(PU.uShG, s.pG[0], s.pG[1], s.pG[2], s.pG[3]);
     // where the C is on the screen, for the rays it throws and for damage that spares it
-    var cu = s.camU, cx = 0.5, cy = 0.5, cr = 0, vis = 0;
-    if (cu[7] > 0 && (s.cRay > 0.005 || s.cClear > 0.005)) {
+    var cs = s.cRay > 0.005 || s.cClear > 0.005 ? showCScreen() : [0.5, 0.5, 0, 0], cx = cs[0], cy = cs[1], cr = cs[2], vis = cs[3];
+    gl.uniform4f(PU.uShH, s.pH[0], s.pH[1], s.pH[2], vis * s.cRay);
+    gl.uniform4f(PU.uShI, s.pI[0], s.pI[1], s.pI[2], s.pI[3]);
+    gl.uniform4f(PU.uShJ, cx, cy, cr, vis * s.cClear);
+    gl.uniform4f(PU.uShK, s.pK[0], s.pK[1], s.pK[2], s.pK[3]);
+    gl.uniform4f(PU.uShL, s.pL[0], s.pL[1], s.pL[2], s.pL[3]);
+    gl.uniform4f(PU.uShM, s.pM[0], s.pM[1], s.pM[2], s.pM[3]);
+    gl.uniform4f(PU.uShN, s.pN[0], s.pN[1], s.pN[2], s.pN[3]);
+    if (s.snapTex && (s.pK[0] > 0 || s.pK[1] > 0 || s.pN[2] > 0 || s.pN[3] > 0)) {
+      gl.activeTexture(gl.TEXTURE0 + snapUnit); gl.bindTexture(gl.TEXTURE_2D, s.snapTex); gl.uniform1i(PU.uSnap, snapUnit); gl.activeTexture(gl.TEXTURE7);
+    } else gl.uniform1i(PU.uSnap, 6);
+  }
+  function showCScreen() {                            // the C on the screen: x, y, half its height (in screen heights), 1 if it is in front of us
+    var s = SH, cu = s.camU, cx = 0.5, cy = 0.5, cr = 0, vis = 0;
+    if (cu[7] > 0) {
       var cyw = Math.cos(cu[3]), syw = Math.sin(cu[3]), cp = Math.cos(cu[4]), sp = Math.sin(cu[4]);
       var fx = syw * cp, fy = sp, fz = cyw * cp, rl = Math.sqrt(fz * fz + fx * fx) || 1, rx = fz / rl, rz = -fx / rl;
       var ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx;   // up = forward x right (right has no height)
@@ -6312,16 +6616,10 @@ function mirrorseaBoot() {
       if (zz > 1.5) {
         cx = 0.5 + (vx * r2x + vy * r2y + vz * r2z) / zz * cu[5] / (2 * cu[6]);
         cy = 0.5 + (vx * u2x + vy * u2y + vz * u2z) / zz * cu[5] / 2;
-        cr = 4 / zz * cu[5] / 2; vis = 1;
+        cr = 4 * s.cScale / zz * cu[5] / 2; vis = 1;
       }
     }
-    gl.uniform4f(PU.uShH, s.pH[0], s.pH[1], s.pH[2], vis * s.cRay);
-    gl.uniform4f(PU.uShI, s.pI[0], s.pI[1], s.pI[2], s.pI[3]);
-    gl.uniform4f(PU.uShJ, cx, cy, cr, vis * s.cClear);
-    gl.uniform4f(PU.uShK, s.pK[0], s.pK[1], 0, 0);
-    if (s.snapTex && (s.pK[0] > 0 || s.pK[1] > 0)) {
-      gl.activeTexture(gl.TEXTURE0 + snapUnit); gl.bindTexture(gl.TEXTURE_2D, s.snapTex); gl.uniform1i(PU.uSnap, snapUnit); gl.activeTexture(gl.TEXTURE7);
-    } else gl.uniform1i(PU.uSnap, 6);
+    return [cx, cy, cr, vis];
   }
 
   /* ---------- Presets ---------- */
