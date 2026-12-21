@@ -1,0 +1,15 @@
+{
+  "name": "Pixelsea Visualizer",
+  "short_name": "Pixelsea",
+  "description": "A pixel art music visualizer: a flight over a mirror sea in a handful of colors, in time with whatever is playing.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0b0a14",
+  "theme_color": "#0b0a14",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

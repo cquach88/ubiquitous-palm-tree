@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pixelsea Visualizer</title>
+<meta name="description" content="A pixel art music visualizer: a flight over a mirror sea, drawn on a small grid in a handful of colors, moving to whatever is playing.">
+<meta name="theme-color" content="#0b0a14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+:root {
+  /* One full-bleed canvas; a title plate top left, a control strip along the bottom, panels
+     that open over the picture. The UI is drawn like the picture: square corners, hard
+     shadows, one accent color. */
+  --ink: #f4f1e6;
+  --muted: #a8a4b8;
+  --panel: #14121f;
+  --panel2: #1d1a2c;
+  --line: #3a3552;
+  --accent: #6ff2d2;
+  --accent2: #ff5d8f;
+  --accent-ink: #062019;
+  --font: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: #0b0a14; color: var(--ink); font: 13px/1.35 var(--font); overflow: hidden; -webkit-tap-highlight-color: transparent; }
+#stage { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
+#view, #hydraView { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#hydraView { display: none; image-rendering: pixelated; image-rendering: crisp-edges; pointer-events: none; }
+#hydraView.on { display: block; }
+
+.plate, .strip { transition: opacity 0.3s steps(4); }
+body.quiet .plate, body.quiet .strip, body.hideui .plate, body.hideui .strip, body.hideui .panel { opacity: 0; pointer-events: none; }
+.plate { position: absolute; top: 14px; left: 14px; right: 14px; pointer-events: none; text-shadow: 2px 2px 0 #000; }
+.plate h1 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.4em; text-transform: uppercase; color: var(--accent); }
+#sceneName { font-size: clamp(16px, 4vw, 24px); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+
+.strip {
+  position: absolute; left: 14px; right: 14px; bottom: 14px; max-width: 760px; margin: 0 auto;
+  max-height: calc(100% - 90px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  background: var(--panel); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000;
+}
+.label { font-size: 10px; letter-spacing: 0.25em; text-transform: uppercase; color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+button, .filebtn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center;
+  min-height: 36px; padding: 0 10px; border: 2px solid var(--line); border-radius: 0;
+  background: var(--panel2); color: var(--ink); font: 700 12px/1 var(--font); letter-spacing: 0.04em;
+  cursor: pointer; flex: 1 1 auto; white-space: nowrap; box-shadow: 2px 2px 0 #000; position: relative;
+}
+button:hover, .filebtn:hover { border-color: var(--accent); }
+button:active, .filebtn:active { transform: translate(2px, 2px); box-shadow: none; }
+button:focus-visible, .filebtn:focus-within, input:focus-visible, .kdial:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.on { border-color: var(--accent); color: var(--accent); }
+button[hidden], [hidden] { display: none !important; }
+button:disabled { opacity: 0.45; cursor: default; }
+.filebtn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.row.small button { min-height: 30px; font-size: 11px; padding: 0 8px; }
+
+.transport { display: flex; align-items: center; gap: 8px; }
+.transport button { flex: 0 0 auto; min-width: 64px; }
+.time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 36px; text-align: center; }
+input[type=range] { appearance: none; -webkit-appearance: none; flex: 1 1 auto; height: 20px; background: transparent; min-width: 60px; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; background: var(--line); }
+input[type=range]::-moz-range-track { height: 6px; background: var(--line); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 18px; margin-top: -6px; background: var(--accent); border: 0; }
+input[type=range]::-moz-range-thumb { width: 12px; height: 18px; background: var(--accent); border: 0; border-radius: 0; }
+
+#meter { display: flex; gap: 3px; height: 8px; }
+#meter i { flex: 1; background: var(--line); position: relative; overflow: hidden; }
+#meter i::after { content: ""; position: absolute; inset: 0; background: var(--accent); transform-origin: left; transform: scaleX(var(--v, 0)); }
+#meter i:nth-child(1)::after { background: var(--accent2); }
+
+.knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 8px 4px; }
+.knob { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
+.kdial { width: 44px; height: 44px; cursor: ns-resize; touch-action: none; }
+.kdial svg { width: 100%; height: 100%; display: block; }
+.ktrack { fill: none; stroke: var(--line); stroke-width: 4; }
+.karc { fill: none; stroke: var(--accent); stroke-width: 4; }
+.kcap { fill: var(--panel2); stroke: var(--ink); stroke-width: 2; }
+.kptr { stroke: var(--ink); stroke-width: 3; }
+.kname { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.kval { font-size: 10px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.knob.mini .kdial { width: 34px; height: 34px; }
+.knob.mini .kval { display: none; }
+body:not(.more) #knobs, body:not(.more) #moreRow > :not(#moreBtn):not(#nextBtn):not(#fullBtn):not(#hideBtn) { display: none; }
+
+.meta { color: var(--muted); font-size: 12px; min-height: 16px; overflow-wrap: anywhere; }
+
+.panel {
+  position: absolute; top: 14px; right: 14px; width: min(460px, calc(100% - 28px)); max-height: calc(100% - 28px);
+  display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: auto;
+  background: var(--panel); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000; z-index: 5;
+}
+.hp-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.hp-head strong { letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); margin-right: auto; }
+.hp-head button { flex: 0 0 auto; min-height: 30px; font-size: 11px; }
+select, input[type=text], textarea { background: #0b0a14; color: var(--ink); border: 2px solid var(--line); border-radius: 0; font: 12px/1.4 var(--font); padding: 6px; }
+textarea { width: 100%; min-height: 150px; resize: vertical; }
+.hp-foot { color: var(--muted); font-size: 11px; white-space: pre-line; }
+.hp-foot a { color: var(--accent); }
+#hydraMsg.err { color: var(--accent2); }
+#presetList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#presetList li { display: flex; gap: 6px; align-items: center; }
+#presetList li button { flex: 0 0 auto; min-height: 28px; font-size: 11px; }
+#presetList li .pname { flex: 1 1 auto; text-align: left; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; }
+#presetList li.empty { color: var(--muted); }
+
+#showUi { position: absolute; right: 14px; bottom: 14px; flex: none; opacity: 0; pointer-events: none; transition: opacity 0.3s steps(3); }
+body.hideui.peek #showUi { opacity: 1; pointer-events: auto; }
+#info { position: absolute; left: 14px; top: 64px; display: none; padding: 8px 10px; background: var(--panel); border: 2px solid var(--line); box-shadow: 4px 4px 0 #000; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: min(520px, calc(100% - 28px)); overflow: auto; z-index: 4; }
+#info.on { display: block; }
+#info button { float: right; margin-left: 10px; min-height: 24px; font-size: 10px; }
+
+#loader { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #0b0a14; z-index: 20; }
+#loader.done { display: none; }
+.ld-box { width: min(300px, 80%); display: flex; flex-direction: column; gap: 8px; align-items: stretch; text-align: center; }
+.ld-title { letter-spacing: 0.5em; font-weight: 700; color: var(--accent); }
+.ld-bar { height: 14px; border: 2px solid var(--ink); padding: 2px; }
+.ld-bar i { display: block; height: 100%; background: var(--accent); }
+#ldStep { color: var(--muted); font-size: 11px; }
+#fail { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; background: #0b0a14; z-index: 30; }
+#fail p { max-width: 46ch; }
+
+/* ---------- Visitor mode (?visitor): the landing page for the website ----------
+   Black, a play button, then the song opens the picture. Controls stay out of the way. */
+body.visitor .plate, body.visitor .strip, body.visitor #showUi, body.visitor #loader { display: none; }
+#vStart { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #000; z-index: 10; transition: opacity 0.8s steps(6); }
+#vStart.gone { opacity: 0; pointer-events: none; }
+#vPlay { flex: none; width: 132px; height: 132px; padding: 0; background: #000; border: 0; box-shadow: none; }
+#vPlay:active { transform: none; }
+#vPlay svg { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
+#vPlay .trk { fill: none; stroke: #2a2740; stroke-width: 6; }
+#vPlay .prg { fill: none; stroke: var(--accent); stroke-width: 6; stroke-dasharray: 440; stroke-dashoffset: 440; transition: stroke-dashoffset 0.3s steps(8); }
+#vPlay .tri { fill: var(--ink); }
+#vPlay:disabled .tri { fill: #3a3552; }
+.vTitle { display: flex; flex-direction: column; align-items: center; letter-spacing: 0.4em; text-transform: uppercase; }
+.vTitle span { color: var(--muted); font-size: 12px; }
+.vTitle b { font-size: 22px; }
+.vVol { display: flex; align-items: center; gap: 8px; color: var(--muted); width: 180px; }
+.vVol svg { width: 20px; height: 20px; flex: none; }
+#vMsg { color: var(--muted); font-size: 11px; min-height: 14px; text-align: center; padding: 0 16px; }
+#vDock { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); transition: opacity 0.6s steps(5); z-index: 6; text-shadow: 2px 2px 0 #000; }
+body.quiet #vDock { opacity: 0; pointer-events: none; }
+.vBrand .wm { font-size: 18px; font-weight: 700; letter-spacing: 0.4em; text-transform: uppercase; }
+.vBrand nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.vBrand a { color: var(--ink); font-size: 12px; text-decoration: none; border-bottom: 2px solid var(--accent); }
+.vCtl { display: flex; align-items: center; gap: 8px; }
+.vCtl button { flex: none; min-height: 34px; }
+.vCtl input { width: 90px; flex: none; }
+#vKnobs { display: flex; gap: 2px; }
+#vKnobs .knob { width: 46px; }
+@media (max-width: 560px) { #vKnobs { display: none; } }
+@media (prefers-reduced-motion: reduce) { .plate, .strip, #vStart, #vDock { transition: none; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view" aria-label="Pixel art landscape that moves with the music"></canvas>
+  <canvas id="hydraView" aria-hidden="true"></canvas>
+
+  <div class="plate">
+    <h1>Pixelsea</h1>
+    <div id="sceneName">Chrome Lagoon</div>
+  </div>
+
+  <div class="strip">
+    <span class="label">Music source</span>
+    <div class="row">
+      <button id="micBtn" class="primary" type="button">Listen with mic</button>
+      <button id="tabBtn" type="button" hidden>Capture computer audio</button>
+      <label class="filebtn" id="fileLabel">Load a song
+        <input id="fileInput" type="file" accept="audio/*">
+      </label>
+      <button id="lostBtn" type="button">Demo: Lost</button>
+      <button id="chipBtn" type="button">Demo: Chip tune</button>
+      <button id="showBtn" type="button" title="A directed version of the visuals that plays with Lost">Lost show: On</button>
+    </div>
+    <div class="transport" id="transport" hidden>
+      <button id="playBtn" type="button">Pause</button>
+      <button id="stopBtn" type="button">Stop</button>
+      <span class="time" id="tCur">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Position in the song">
+      <span class="time" id="tDur">0:00</span>
+    </div>
+    <div id="meter" aria-hidden="true" title="Bass, low mids, high mids, treble"><i></i><i></i><i></i><i></i></div>
+    <div id="knobs" class="knobs" role="group" aria-label="Knobs"></div>
+    <div class="row small" id="moreRow">
+      <button id="moreBtn" type="button" aria-expanded="false">Settings</button>
+      <button id="nextBtn" type="button">Next scene</button>
+      <button id="autoBtn" type="button" title="Change scenes with the music (A)">Auto scenes: On</button>
+      <button id="logoBtn" type="button" title="The emblem: in the sky, as the sun, or off (L)">Logo: Sky</button>
+      <button id="scopeBtn" type="button" title="The sound drawn over the picture (S)">Scope: Off</button>
+      <button id="pulseBtn" type="button" title="What launches the rings: detected kick drums, or the tempo tracker's beat grid (K)">Pulse: Kick drum</button>
+      <button id="shapeBtn" type="button" title="Glass shapes, round orbs, or none (O)">Objects: Glass shapes</button>
+      <button id="ridgeBtn" type="button" title="Waveform ridges on the water (R)">Ridges: On</button>
+      <button id="fullBtn" type="button">Full screen</button>
+      <button id="hydraBtn" type="button">Hydra</button>
+      <button id="presetBtn" type="button" title="Save and recall your favorite looks (P)">Presets</button>
+      <button id="infoBtn" type="button">Info</button>
+      <button id="hideBtn" type="button" title="Hide all controls (H). Press H or Esc, or use Show controls in the corner, to bring them back.">Hide UI</button>
+    </div>
+    <div class="meta"><span id="status" role="status" aria-live="polite">Starting the graphics.</span></div>
+  </div>
+
+  <div id="hydraPanel" class="panel" hidden>
+    <div class="hp-head">
+      <strong>Hydra</strong>
+      <select id="hydraPreset" aria-label="Hydra preset"></select>
+      <button id="hydraRun" type="button" title="Run (Ctrl+Enter)">Run</button>
+      <button id="hydraOff" type="button">Off</button>
+      <button id="hydraClose" type="button">Hide</button>
+    </div>
+    <textarea id="hydraCode" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Hydra code"></textarea>
+    <div id="hydraMsg" role="status" aria-live="polite"></div>
+    <div class="hp-foot">s0 is the visualizer's picture. Music (0 to 1): kick, snare, hat, bass, mid, treb, b0 to b3, fft[0] to fft[63], energy; bpm follows the song. Hydra draws on the same pixel grid.
+Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 turns Hydra off; ` shows or hides this panel.
+<a href="https://hydra.ojack.xyz" target="_blank" rel="noopener">Hydra</a> by Olivia Jack and contributors, AGPL-3.0 (<a href="../visualizer/vendor/hydra/LICENSE" target="_blank" rel="noopener">license</a>). Source of this page: <a href="https://github.com/cquach88/ubiquitous-palm-tree" target="_blank" rel="noopener">GitHub</a>.</div>
+  </div>
+  <div id="presetPanel" class="panel" hidden>
+    <div class="hp-head">
+      <strong>Presets</strong>
+      <input id="presetName" type="text" maxlength="40" placeholder="Name this look" aria-label="Preset name">
+      <button id="presetSave" type="button">Save current</button>
+      <button id="presetClose" type="button">Close</button>
+    </div>
+    <ul id="presetList"></ul>
+    <div class="hp-foot">A preset keeps the scene, logo, scope, objects, ridges, pulse and every knob. Saved in this browser; export to copy them to another device.</div>
+    <div class="row small"><button id="presetExport" type="button">Export</button><button id="presetImport" type="button">Import</button></div>
+    <input id="presetFile" type="file" accept="application/json,.json" hidden>
+  </div>
+  <button id="showUi" type="button">Show controls</button>
+  <div id="info" aria-live="off"><button id="infoCopy" type="button">Copy</button><div id="infoText"></div></div>
+
+  <div id="loader" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5">
+    <div class="ld-box">
+      <div class="ld-title">PIXELSEA</div>
+      <div class="ld-bar"><i id="ldFill" style="width: 5%"></i></div>
+      <div id="ldStep">Starting</div>
+    </div>
+  </div>
+
+  <div id="vStart" hidden>
+    <button id="vPlay" type="button" aria-label="Play Lost by ch4rl33" disabled>
+      <svg viewBox="0 0 160 160" aria-hidden="true">
+        <rect class="trk" x="10" y="10" width="140" height="140"/>
+        <rect class="prg" id="vProg" x="10" y="10" width="140" height="140"/>
+        <path class="tri" d="M64 52h8v8h8v8h8v8h8v8h-8v8h-8v8h-8v8h-8z"/>
+      </svg>
+    </button>
+    <div class="vTitle"><span>ch4rl33</span><b>lost</b></div>
+    <label class="vVol"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9h4l5-4v14l-5-4H4z"/></svg>
+      <input id="vVol" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume"></label>
+    <div id="vMsg" role="status" aria-live="polite"></div>
+  </div>
+  <div id="vDock" hidden>
+    <div class="vBrand">
+      <div class="wm">ch4rl33</div>
+      <nav aria-label="ch4rl33 links">
+        <a href="https://open.spotify.com/artist/0fyUKvDcGiAzfp84qtME4M" target="_blank" rel="noopener">Spotify</a>
+        <a href="https://itunes.apple.com/us/artist/ch4rl33/561222446" target="_blank" rel="noopener">Apple Music</a>
+        <a href="https://soundcloud.com/charlee" target="_blank" rel="noopener">SoundCloud</a>
+        <a id="vEnter" href="https://ch4rl33.com/" target="_top">Enter site</a>
+      </nav>
+    </div>
+    <div class="vCtl">
+      <button id="vShow" type="button" aria-pressed="true" title="The Lost show, or the knobs">Show: On</button>
+      <div id="vKnobs" role="group" aria-label="Knobs"></div>
+      <button id="vPause" type="button">Pause</button>
+      <input id="vVol2" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
+    </div>
+  </div>
+  <div id="fail"><p id="failText"></p></div>
+</div>
+<script src="shaders.js"></script>
+<script src="audio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
