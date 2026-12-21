@@ -2302,7 +2302,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '80';                                    // shown in Info, to check which version is running
+  var BUILD = '81';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -6091,7 +6091,20 @@ function mirrorseaBoot() {
       } else q.cam = shot(SKIM);
       break;
     case 4:
-      if (t >= 80.3) {                                // the clearing: one great crystal in an empty place, the bells in it
+      if (t < 80.3) {
+        // the stutter roll, without a single held frame: on every hit (eighth notes for two
+        // beats, sixteenths for one, thirty-seconds for the last) the picture jumps up a notch
+        // and settles, its colours pull apart and close again, and the palette changes; the
+        // world never stops moving underneath. The last beat goes to chrome, where the clearing begins.
+        x = Math.min(0.999, Math.max(0, (t - bar(40)) / 2)); k = Math.floor(x * 4);
+        d = k < 2 ? x * 8 : k < 3 ? 4 + (x - 0.5) * 16 : 8 + (x - 0.75) * 32;   // hits so far, and how far into this one
+        r = Math.floor(d); e = 1 - (d - r); e = e * e;
+        q.repeat = 0; q.hold = false;
+        q.vshift = calm ? 0 : 0.012 * r + (k < 2 ? 0.07 : k < 3 ? 0.045 : 0.025) * e;
+        q.colz = calm ? 0 : k < 3 ? 0.35 : 0.35 + 0.25 * (x - 0.75) * 4; q.pal = k < 2 ? [3, 1][r % 2] : k < 3 ? [0, 1, 0, 3][r % 4] : 2;
+        q.drift = 0.25 + 0.25 * x + 0.9 * e; q.flash = Math.max(q.flash, k < 3 ? 0.07 * e : 0);
+        q.con = 0.45; q.blk = 0.7; q.sat = 0.5;
+      } else {                                        // the clearing: one great crystal in an empty place, the bells in it
         e = sm(80.3, bar(45), t);
         q.blk = 1; q.con = 0.6; q.bright = 0.75; q.feed = 0; q.bell = 2.4; q.smear = 0.4;
         q.cam = shot({ y: 3.0, pitch: 0.1, focal: 0.9, drift: 0.4 });
