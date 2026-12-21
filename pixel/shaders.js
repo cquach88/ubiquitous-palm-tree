@@ -378,9 +378,9 @@
     '    float lv = specAt((bi + 0.5) / nb);',
     '    float inx = step(1.0, mod(fc.x, bw));',
     '    float iny = step(1.0, mod(fc.y, 4.0));',
-    '    float top = lv * uRes.y * 0.45;',
+    '    float top = lv * uRes.y * 0.28;',
     '    m = inx * iny * step(fc.y, top);',
-    '    ink = mix(uAur, uSunCol + 0.3, clamp(fc.y / (uRes.y * 0.45), 0.0, 1.0));',
+    '    ink = mix(uAur, uSunCol + 0.3, clamp(fc.y / (uRes.y * 0.28), 0.0, 1.0));',
     '    ink = mix(ink, vec3(1.0), step(top - 4.0, fc.y) * 0.7);',
     '  } else if (look == 3) {                          // ring: the spectrum wrapped round the middle',
     '    vec2 p = (fc - 0.5 * uRes) / uRes.y;',
@@ -591,7 +591,7 @@
     '  vec3 e = texture2D(uPrev, q).rgb;',
     '  e = hueRot(e, uTr.y);',
     '  e = floor(max(e - 0.5 / uTr.w, 0.0) * uTr.w) / uTr.w;',
-    '  gl_FragColor = vec4(lum(e) > lum(a) + 0.02 ? e : a, 1.0);',
+    '  gl_FragColor = vec4(lum(e) > lum(a) + 0.08 ? e : a, 1.0);',
     '}'
   ].join('\n');
 
@@ -667,7 +667,7 @@
     '  // trails and afterimage keep their own colours, on a coarse colour grid',
     '  if (uMixIn.x > 0.003) {',
     '    vec3 e = texture2D(uTrail, uv).rgb;',
-    '    if (lum(e) > lum(c) + 0.03) q = floor(clamp(e + (th - 0.5) * 0.12, 0.0, 1.0) * 5.0 + 0.5) / 5.0;',
+    '    if (lum(e) > lum(c) + 0.08) q = floor(clamp(e, 0.0, 1.0) * 5.0 + 0.5) / 5.0;',
     '  }',
     '  if (uMixIn.y > 0.003) {',
     '    vec4 af = texture2D(uAfter, uv);',
