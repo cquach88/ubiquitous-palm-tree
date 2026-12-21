@@ -1,5 +1,5 @@
-"""Measure a song for the Lost show: band envelopes at 20 per second, bell hits and
-off-beat bass hits. Usage: python lost_show_features.py song.mp3 kicks.json out.json
+"""Measure a song for the Lost show: band envelopes at 20 per second, bell hits,
+off-beat bass hits and hats. Usage: python lost_show_features.py song.mp3 kicks.json out.json
 (needs numpy and ffmpeg)."""
 import base64, json, subprocess, sys
 import numpy as np
@@ -55,10 +55,14 @@ bell = [[b, round(float(min(1, (d + 30) / 26)), 2), round(float(min(1, flux['bel
         for b, d in zip(bell, belldb) if d > -30]
 low = onsets(flux['low'], 0.1)
 off = [b for b in low if np.min(np.abs(kicks - b)) > 0.07 and np.interp(b, t, 10 * np.log10(E['growl'] + E['body'] + 1e-12)) > np.percentile(10 * np.log10(E['growl'] + E['body'] + 1e-12), 99.5) - 16]
+# hats (and anything else that is one short burst of air): [time, strength 0..1]
+hat = onsets(flux['air'], 0.09, k=2.2, floor_pct=75)
+hs = np.array([flux['air'][ti(b)] for b in hat]); hs = hs / (np.percentile(hs, 95) + 1e-9)
+hat = [[round(b + 0.03, 3), round(float(min(1, v)), 2)] for b, v in zip(hat, hs) if v > 0.25]   # (the burst is a little after the first rise)
 out = {'rate': 20, 'n': int(len(env20(loud))),
        'env': {k: base64.b64encode(env20(E[k]).tobytes()).decode() for k in bands},
        'loud': base64.b64encode(env20(loud).tobytes()).decode(),
        'width': base64.b64encode(np.clip(np.interp(np.arange(0, t[-1], 0.05), t, width) * 200, 0, 255).astype(np.uint8).tobytes()).decode(),
-       'bells': bell, 'offbeat': off}
+       'bells': bell, 'offbeat': off, 'hats': hat}
 json.dump(out, open(sys.argv[3], 'w'), separators=(',', ':'))
-print('frames', out['n'], 'bells', len(bell), 'offbeat bass', len(off))
+print('frames', out['n'], 'bells', len(bell), 'offbeat bass', len(off), 'hats', len(hat))
