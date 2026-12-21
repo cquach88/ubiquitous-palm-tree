@@ -1663,7 +1663,12 @@ vec3 irLook(vec3 c, vec2 uv) {
 //   uShM = the picture split into its spectrum (amount, direction), the picture collapsing to a line, echoes of it stacked upward (strength)
 //   uShN = how many echoes, how far apart, the old picture still playing outside the part that holds, the old picture showing inside whatever tears
 uniform float uShOn;
-uniform vec4 uShA, uShB, uShC, uShD, uShE, uShF, uShG, uShH, uShI, uShJ, uShK, uShL, uShM, uShN;
+//   uShO = the collapsing line kept the whole width of the screen, (unused), a hat's glint along that line, the picture pressed into a band across the middle
+//   uMem  = the tape recorded over itself: ten bands up the screen (top edge, how much of the band is a kept moment, how far it has slipped sideways)
+//   uMemP = on, how far the kept moments have run into stripes, their colours turned (radians), (unused)
+//   uMemQ = a place the kept moments leave clear (x, y, size, how clear)
+uniform vec4 uShA, uShB, uShC, uShD, uShE, uShF, uShG, uShH, uShI, uShJ, uShK, uShL, uShM, uShN, uShO, uMemP, uMemQ;
+uniform vec3 uMem[10];
 uniform sampler2D uSnap;
 float shSeam;                                        // the dark bar where a rolling picture wraps
 float shZ;                                           // how much of the damage reaches this part of the picture (1 = all of it)
@@ -1795,10 +1800,11 @@ vec3 showLook(vec3 c, vec2 uv) {
     c += ry * 0.26 * uShH.w;
   }
   if (uShM.w > 0.005) {                              // echoes of the picture stacked up the screen, each in its own colour: one horizon becomes several
-    for (int i = 1; i <= 5; i++) {
+    for (int i = 1; i <= 8; i++) {
       float fi = float(i), wgt = clamp(uShN.x - fi + 1.0, 0.0, 1.0);
       if (wgt <= 0.0) break;
-      vec3 ec = texture2D(uImg, uv - vec2(0.004 * sin(T * 0.4 + fi), fi * uShN.y)).rgb * uShA.z;
+      float eo = uShN.y > 0.0 ? fi * uShN.y : floor(fi * 0.5 + 0.5) * uShN.y * (mod(fi, 2.0) > 0.5 ? 1.0 : -1.0);   // (a negative spacing stacks them to both sides)
+      vec3 ec = texture2D(uImg, uv - vec2(0.004 * sin(T * 0.4 + fi), eo)).rgb * uShA.z;
       ec = shHue(ec, fi * 1.05 + T * 0.1);
       c = max(c, ec * uShM.w * wgt * pow(0.8, fi - 1.0));
     }
@@ -1837,8 +1843,16 @@ vec3 showLook(vec3 c, vec2 uv) {
     c = mix(c, vec3(0.7, 0.84, 1.0) * exp(-d * d * 0.5) * fl * len * 0.85, uShC.w);
   }
   c += uShB.w * vec3(1.0, 0.98, 0.96);
-  if (uShM.z > 0.005 && shLit < 0.001) c = vec3(0.0);   // nothing is left outside the line
-  return clamp(c * uShD.z, 0.0, 1.0);
+  if (shLit < 0.001) c = vec3(0.0);                  // nothing is left outside the line
+  c *= uShD.z;
+  if (uShO.z > 0.005) {                              // a hat catches the line: a hard silver glint along it, its light split into colours above and below
+    float ly = fc.y / uDst.y - 0.5, lx = fc.x / uDst.x - 0.5;
+    float core = exp(-pow(abs(ly) * uDst.y / max(2.0, uDst.y / 220.0), 2.0));
+    float halo = exp(-abs(ly) * 15.0) * (0.25 + 0.75 * exp(-lx * lx * 9.0));
+    float star = exp(-abs(lx) * 60.0) * exp(-abs(ly) * 5.0);   // (and one bright point where it is caught, with a spike up and down)
+    c += uShO.z * (vec3(0.9, 0.95, 1.0) * (core * 1.4 + star * 0.9) + mix(vec3(0.75, 0.82, 0.95), shPrism(ly * 5.0 + lx * 0.9 + 0.08), 0.85) * halo * 1.1 * uShO.z);
+  }
+  return clamp(c, 0.0, 1.0);
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / uDst;
@@ -1853,10 +1867,15 @@ void main() {
       shZ *= 1.0 - uShJ.w * smoothstep(uShJ.z * 1.5, uShJ.z * 0.8, length(dc));
     }
     if (uShN.z > 0.5 && shZ > 0.5) shOld = 1.0;      // outside the part that has come back, the old picture is still playing
+    if (uShO.w > 0.005) {                            // the picture pressed into a band across the middle, black above and below it
+      float qh = 1.0 - uShO.w, qy = (uv.y - 0.5) / qh;
+      shLit *= 1.0 - smoothstep(0.5 - 1.5 / (uDst.y * qh), 0.5, abs(qy));
+      uv.y = clamp(qy + 0.5, 0.0, 1.0);
+    }
     if (uShM.z > 0.005) {                            // the picture collapses to a line across the middle, and the line to a point
-      float ch = max(1.0 - uShM.z, 0.006), cw = 1.0 - 0.75 * smoothstep(0.93, 1.0, uShM.z);
+      float ch = max(1.0 - uShM.z, 0.006), cw = 1.0 - 0.75 * smoothstep(0.93, 1.0, uShM.z) * (1.0 - uShO.x);
       float yy = (uv.y - 0.5) / ch, xx = (uv.x - 0.5) / cw, ed = 1.5 / (uDst.y * ch);
-      shLit = (1.0 - smoothstep(0.5 - ed, 0.5, abs(yy))) * step(abs(xx), 0.5) * (1.0 + 2.5 * uShM.z * uShM.z);
+      shLit *= (1.0 - smoothstep(0.5 - ed, 0.5, abs(yy))) * step(abs(xx), 0.5) * (1.0 + 2.5 * uShM.z * uShM.z);
       uv = vec2(clamp(xx + 0.5, 0.0, 1.0), clamp(yy + 0.5, 0.0, 1.0));
     }
     uv.y = fract(uv.y + uShD.y);                     // the picture slips (vertical hold)
@@ -1896,6 +1915,29 @@ void main() {
     if (uIR.x > 0.01) c = irLook(c, uv);
     if (uRevOn > 0.5) c = reveal(c, uv);
     if (uShOn > 0.5) c = showLook(c, uv);
+  }
+  if (uShOn > 0.5 && uMemP.x > 0.5) {
+    // the tape recorded over itself: bands of the screen are still showing moments that were
+    // kept earlier, each slipped sideways by its own amount; as the signal fails they run into stripes
+    vec2 su = gl_FragCoord.xy / uDst;
+    float lo = 0.0;
+    for (int i = 0; i < 10; i++) {
+      vec3 b = uMem[i];
+      if (su.y < b.x) {
+        if (b.y > 0.003) {
+          float keep = min(1.0, b.y), fi = float(i);
+          if (uMemQ.w > 0.005) keep *= 1.0 - uMemQ.w * smoothstep(uMemQ.z * 1.3, uMemQ.z * 0.95, length((su - uMemQ.xy) * vec2(uDst.x / uDst.y, 1.0)));
+          vec2 mu = vec2(fract(su.x + b.z), su.y);
+          mu.x = mix(mu.x, fract(0.31 + 0.618 * fi + b.z), smoothstep(0.0, 0.7, uMemP.y));
+          mu.y = mix(mu.y, 0.5 * (lo + b.x), smoothstep(0.35, 1.0, uMemP.y));
+          vec3 m = shHue(texture2D(uSnap, mu).rgb, uMemP.z * (1.0 + mod(fi, 3.0)));
+          m *= 1.0 - 0.6 * smoothstep(0.012, 0.0, min(su.y - lo, b.x - su.y)) * step(0.5, b.y);   // (a dark splice along its edges)
+          c = mix(c, m, keep);
+        }
+        break;
+      }
+      lo = b.x;
+    }
   }
   gl_FragColor = vec4(c, 1.0);
 }
@@ -2383,7 +2425,7 @@ function mirrorseaBoot() {
      The composite-video look, shared by the upscale pass and by Hydra's canvas: scan lines,
      colour that smears sideways (composite colour carries little detail), per-line wobble,
      a slow rolling tracking band, a gently curved picture with darker corners, and grain. */
-  var BUILD = '82';                                    // shown in Info, to check which version is running
+  var BUILD = '83';                                    // shown in Info, to check which version is running
   var ANALOG_GLSL = [
     'uniform float uAna, uAnaTime, uAnaKick, uAnaLines, uAnaFlip;',
     // Hydra keeps its picture upside down and flips it when showing it; uAnaFlip = 1 does the same
@@ -2504,7 +2546,8 @@ function mirrorseaBoot() {
     gl.bindAttribLocation(post, loc, 'p');
     gl.linkProgram(post);
     if (!gl.getProgramParameter(post, gl.LINK_STATUS)) throw new Error('post link failed');
-    ['uIR', 'uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR', 'uShOn', 'uShA', 'uShB', 'uShC', 'uShD', 'uShE', 'uShF', 'uShG', 'uShH', 'uShI', 'uShJ', 'uShK', 'uShL', 'uShM', 'uShN', 'uSnap'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+    ['uIR', 'uBendA', 'uBendB', 'uBendC', 'uImg', 'uSrc', 'uDst', 'uAmt', 'uAna', 'uAnaTime', 'uAnaKick', 'uAnaLines', 'uAnaFlip', 'uRevA', 'uRevB', 'uRevOn', 'uWaveR', 'uShOn', 'uShA', 'uShB', 'uShC', 'uShD', 'uShE', 'uShF', 'uShG', 'uShH', 'uShI', 'uShJ', 'uShK', 'uShL', 'uShM', 'uShN', 'uShO', 'uMemP', 'uMemQ', 'uSnap'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+    PU.uMem = gl.getUniformLocation(post, 'uMem[0]');
     gl.useProgram(post); gl.uniform1i(PU.uWaveR, 1); gl.useProgram(prog);
     fbo = gl.createFramebuffer(); fboTex = gl.createTexture();
     useFbo = true;
@@ -4592,17 +4635,7 @@ function mirrorseaBoot() {
         gl.uniform4f(PU.uRevB, REV[4], time, (histRow + 0.5) / 64, Math.min(6, Math.max(1, 0.8 / Math.max(wavePeak, 0.08))));
       }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (SH.on && SH.snapNow && snapUnit > 0) {      // keep this finished frame: the show is about to cut away from it
-        SH.snapNow = false;
-        gl.activeTexture(gl.TEXTURE0 + snapUnit);
-        if (!SH.snapTex) {
-          SH.snapTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, SH.snapTex);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        } else gl.bindTexture(gl.TEXTURE_2D, SH.snapTex);
-        try { gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, canvas.width, canvas.height, 0); SH.snapHas = SH.snapWant; } catch (e) { SH.snapHas = -1; }
-        gl.activeTexture(gl.TEXTURE7);
-      }
+      showKeep();
     }
     gpuEnd(gq);
     hydraFrame(now, raw);
@@ -4735,6 +4768,23 @@ function mirrorseaBoot() {
      "  .hallshade(V('door', 0.25), V('z', () => time * 0.4), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)))\n" +
      "  .add(hall().diff(hall().scrollX(0.004).scrollY(0.002)).color(4.5, 4.5, 4.5).saturate(3), V('edge', 0))\n" +
      "  .lighter(src(o0).scale(() => 1.03 + kick * 0.02).hue(0.012), V('trail', 0.5))\n" +
+     "  .out()"],
+    // the mirror hall and the mirror corridor as one thing. With fold at 0 it is a flat wall of
+    // mirrored rooms, the middle one upright (1 / door rooms across); as fold goes to 1 the rooms
+    // around the middle one swing back into the four walls of a corridor, and the middle room is
+    // the door at its far end. mw is how many mirrored panels each wall is across.
+    ['Mirror fold',
+     "setFunction({ name: 'foldhall', type: 'coord', inputs: [{ type: 'float', name: 'door', default: 0.2 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'n', default: 2 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }, { type: 'float', name: 'fold', default: 1 }, { type: 'float', name: 'mw', default: 1 }],\n" +
+     "  glsl: 'vec2 p = _st - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; if (r <= door) return p / door + 0.5; vec2 fl = 1.0 - abs(mod(p / door + 0.5, 2.0) - 1.0); float s = 1.0 - abs(mod(n * 0.5 / r + z, 2.0) - 1.0); float a = abs(p.x) > abs(p.y) ? p.y / abs(p.x) : p.x / abs(p.y); float w = 1.0 - abs(mod(a * 0.5 * mw + 0.5, 2.0) - 1.0); vec2 co = abs(p.x) > abs(p.y) ? vec2(s, w) : vec2(w, s); return mix(fl, co, fold);' })\n" +
+     "setFunction({ name: 'foldshade', type: 'color', inputs: [{ type: 'float', name: 'door', default: 0.2 }, { type: 'float', name: 'z', default: 0 }, { type: 'float', name: 'ox', default: 0 }, { type: 'float', name: 'oy', default: 0 }, { type: 'float', name: 'fold', default: 1 }, { type: 'float', name: 'snow', default: 0 }],\n" +
+     "  glsl: 'vec2 p = gl_FragCoord.xy / resolution - 0.5 - vec2(ox, oy); float r = max(abs(p.x), abs(p.y)) * 2.0; vec3 c = _c0.rgb; if (snow > 0.003) { vec2 rm = floor(p / door + 0.5); float nz = fract(sin(dot(floor(gl_FragCoord.xy / 2.0) + floor(time * 30.0) * vec2(17.0, 31.0), vec2(12.9898, 78.233))) * 43758.5453); c = mix(c, vec3(nz * 0.8), snow * mod(rm.x + rm.y, 2.0)); } if (r <= door) return vec4(c, _c0.a); float dp = clamp((r - door) / max(1.0 - door, 0.001), 0.0, 1.0); float sh = mix(1.0, 0.16 + 0.84 * smoothstep(0.0, 0.6, dp), fold); float fr = exp(-abs(r - door) * 140.0); float cn = exp(-abs(abs(p.x) - abs(p.y)) * 220.0) * dp; vec3 pr = 0.5 + 0.5 * cos(6.2832 * (0.35 / r + z * 0.5 + vec3(0.0, 0.33, 0.67))); return vec4(c * sh + pr * (fr * 0.9 + cn * 0.22) * fold, _c0.a);' })\n" +
+     "setFunction({ name: 'lighter', type: 'combine', inputs: [{ type: 'float', name: 'amount', default: 0.8 }],\n  glsl: 'return vec4(max(_c0.rgb, _c1.rgb * amount), 1.0);' })\n" +
+     "var V = (k, d) => () => (window.sv && window.sv[k] != null ? window.sv[k] : (typeof d === 'function' ? d() : d))\n" +
+     "var hall = () => src(s0).foldhall(V('door', 0.2), V('z', () => time * 0.4), V('n', 2), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)), V('fold', () => 0.5 + 0.5 * Math.sin(time * 0.3)), V('mw', 3))\n" +
+     "hall()\n" +
+     "  .foldshade(V('door', 0.2), V('z', () => time * 0.4), V('ox', () => 0.06 * Math.sin(time * 0.5)), V('oy', () => 0.04 * Math.cos(time * 0.37)), V('fold', () => 0.5 + 0.5 * Math.sin(time * 0.3)), V('snow', 0))\n" +
+     "  .add(hall().diff(hall().scrollX(0.004).scrollY(0.002)).color(4.5, 4.5, 4.5).saturate(3), V('edge', 0))\n" +
+     "  .lighter(src(o0).scale(() => 1.03 + kick * 0.02).hue(0.012), V('trail', 0.4))\n" +
      "  .out()"]
   ];
   HYDRA_PRESETS.forEach(function (pr, i) {
@@ -5459,28 +5509,31 @@ function mirrorseaBoot() {
      freeze, repeated frames, a flash). It also holds composed camera shots, gives each
      section one palette of its own, lets the bass lift the land, and puts a glint on the
      glass for each bell.
-     There are six cuts. The show is the sixth (planB82): the fifth with its effects causing
+     There are seven cuts. The show is the seventh (planB83): the sixth with five passages made
+     again (a tape recorded over itself, a riser that saves the drop, the wave stacked up and
+     pressed into the opening's white line, a hat and a drop on their own frames, and a mirror
+     hall that folds into a corridor). The sixth (planB82, build 82) is the fifth with its effects causing
      one another and its camera travelling instead of tipping the world over. The fifth
      (planB80, build 81) is the fourth from more points of view, with scenes that turn into
      one another. The fourth (planB76, build 79) is the third with its best moments pushed.
      The third (planB75) is the first cut's range of colour and effects, the second's camera
      and bell light, and more ways for the signal to go wrong. The app keeps the first
-     (planB73), the second (planRecut, the spare one), the third, the fourth and the fifth
-     for comparison: the show button steps through On, Fifth cut, Fourth cut, Third cut,
-     Second cut, First cut, Off. The website plays the show.
+     (planB73), the second (planRecut, the spare one), the third, the fourth, the fifth and the
+     sixth for comparison: the show button steps through On, Sixth cut, Fifth cut, Fourth cut,
+     Third cut, Second cut, First cut, Off. The website plays the show.
      The song was measured ahead of time (tools/lost_show_features.py in the repository):
-     loudness in five bands twenty times a second, the off-beat bass hits, and each bell. Everything
+     loudness in five bands twenty times a second, the off-beat bass hits, each bell and each hat. Everything
      else reacts to the music live, as always. Nothing here is saved: when the show stops
      (the song ends or changes, or Lost show is switched off) every control goes back to
      where it was. */
   var SH = { on: false, want: true, data: null, loading: false, snap: null,
              ctLast: -1, ctAt: 0, tPrev: -1, t: 0, sec: -1, hold: false, slot: -1, offHit: false,
              sceneCur: -1, blendT: 5, bars: false, hydKey: null, bendT: -1, rev: false,
-             ver: 'b82', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], pG: [0, 0, 0, 0], pH: [0, 0, 0, 0], pI: [0, 0, 0, 0], pJ: [0.5, 0.5, 0, 0], pK: [0, 0, 0, 0], pL: [0, 0, 0, 0], pM: [0, 0, 0, 0], pN: [0, 0, 0, 0], pS: [0, 0, 0, 0], sGain: 1, cMask: 0, cScale: 1, ripSeed: 1,
+             ver: 'b83', dbg: null, pE: [0, 0, 0, 0], pF: [0, 0, 0, 0], pG: [0, 0, 0, 0], pH: [0, 0, 0, 0], pI: [0, 0, 0, 0], pJ: [0.5, 0.5, 0, 0], pK: [0, 0, 0, 0], pL: [0, 0, 0, 0], pM: [0, 0, 0, 0], pN: [0, 0, 0, 0], pS: [0, 0, 0, 0], pO: [0, 0, 0, 0], memP: [0, 0, 0, 0], memQ: [0, 0, 0, 0], memU: new Float32Array(30), mem: null, memOps: null, snapW: 0, snapH: 0, hatE: 0, hatIx: 0, sGain: 1, cMask: 0, cScale: 1, ripSeed: 1,
              camU: [0, 1.9, 0, 0, 0.03, 1.45, 1.78, 0, 4.9, 21], cRay: 0, cClear: 0, hero: null, objK: 1, snapNow: false, snapTex: null, snapHas: -1, snapWant: -1, cglow: 0, cam: null, heave: 1, scopeHue: null, bellAmt: 0, bellSeed: 0, bellE: 0, bellIx: 0, burstE: 0 };
   try { if (LS.getItem('mirrorsea.lostShow') === 'off') SH.want = false; } catch (e) {}
-  var SHOW_CUTS = { b82: planB82, b80: planB80, b76: planB76, b75: planB75, b74: planRecut, b73: planB73 };
-  try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut5'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
+  var SHOW_CUTS = { b83: planB83, b82: planB82, b80: planB80, b76: planB76, b75: planB75, b74: planRecut, b73: planB73 };
+  try { var cutWas = VISIT ? null : LS.getItem('mirrorsea.lostShowCut6'); if (cutWas && SHOW_CUTS[cutWas]) SH.ver = cutWas; } catch (e) {}
   var PALE = [0.8, 0.86, 0.95], DEEP = [0.2, 0.42, 1.0];
   // scenes: 0 Chrome Lagoon, 1 Golden Hour City, 2 Violet Mesa, 3 Mercury Dawn, 4 Neon Skyline,
   //         5 Emerald Midnight, 6 Prism Void (7 is the Color Bars)
@@ -5497,7 +5550,7 @@ function mirrorseaBoot() {
       var env = {};
       function dec(b) { var bin = atob(b), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
       for (var k in d.env) env[k] = dec(d.env[k]);
-      SH.data = { rate: d.rate, env: env, off: d.offbeat, bells: d.bells || [] };
+      SH.data = { rate: d.rate, env: env, off: d.offbeat, bells: d.bells || [], hats: d.hats || [] };
     }).catch(function () { SH.loading = false; });
   }
   function fe(name, t) {                              // a band's level at song time t, 0 to 1
@@ -5560,15 +5613,16 @@ function mirrorseaBoot() {
     showButtons();
   }
   function showButtons() {
-    $('showBtn').textContent = 'Lost show: ' + (!SH.want ? 'Off' : SH.ver === 'b73' ? 'First cut' : SH.ver === 'b74' ? 'Second cut' : SH.ver === 'b75' ? 'Third cut' : SH.ver === 'b76' ? 'Fourth cut' : SH.ver === 'b80' ? 'Fifth cut' : 'On');
+    $('showBtn').textContent = 'Lost show: ' + (!SH.want ? 'Off' : SH.ver === 'b73' ? 'First cut' : SH.ver === 'b74' ? 'Second cut' : SH.ver === 'b75' ? 'Third cut' : SH.ver === 'b76' ? 'Fourth cut' : SH.ver === 'b80' ? 'Fifth cut' : SH.ver === 'b82' ? 'Sixth cut' : 'On');
     $('showBtn').classList.toggle('on', SH.want);
     $('vShow').textContent = SH.want ? 'Show: On' : 'Show: Off';
     $('vShow').setAttribute('aria-pressed', SH.want ? 'true' : 'false');
   }
   function toggleShow() {
-    // the app steps through: the show, its five earlier cuts (kept for comparison), off
+    // the app steps through: the show, its six earlier cuts (kept for comparison), off
     if (VISIT) SH.want = !SH.want;
-    else if (!SH.want) { SH.want = true; SH.ver = 'b82'; }
+    else if (!SH.want) { SH.want = true; SH.ver = 'b83'; }
+    else if (SH.ver === 'b83') SH.ver = 'b82';
     else if (SH.ver === 'b82') SH.ver = 'b80';
     else if (SH.ver === 'b80') SH.ver = 'b76';
     else if (SH.ver === 'b76') SH.ver = 'b75';
@@ -5576,9 +5630,10 @@ function mirrorseaBoot() {
     else if (SH.ver === 'b74') SH.ver = 'b73';
     else SH.want = false;
     SH.tPrev = -1;
-    try { LS.setItem('mirrorsea.lostShow', SH.want ? 'on' : 'off'); LS.setItem('mirrorsea.lostShowCut5', SH.ver); } catch (e) {}
+    try { LS.setItem('mirrorsea.lostShow', SH.want ? 'on' : 'off'); LS.setItem('mirrorsea.lostShowCut6', SH.ver); } catch (e) {}
     showButtons();
     if (!VISIT) setStatus(!SH.want ? 'Lost show off: Lost plays with your own settings.' :
+      SH.ver === 'b82' ? 'Lost show, sixth cut (build 82), kept for comparison.' :
       SH.ver === 'b80' ? 'Lost show, fifth cut (build 81), kept for comparison.' :
       SH.ver === 'b76' ? 'Lost show, fourth cut (build 79), kept for comparison.' :
       SH.ver === 'b75' ? 'Lost show, third cut (build 75), kept for comparison.' :
@@ -6129,7 +6184,7 @@ function mirrorseaBoot() {
       break;
     }
     // three times the signal all but goes, and comes back on the downbeat
-    k = (o && o.noGap33 ? 0 : gap(bar(33) - 0.36, 0.36)) + gap(bar(89) - 0.36, 0.36) + gap(bar(137) - 0.36, 0.36);
+    k = (o && o.noGap33 ? 0 : gap(bar(33) - 0.36, 0.36)) + gap(bar(89) - 0.36, 0.36) + (o && o.noGap137 ? 0 : gap(bar(137) - 0.36, 0.36));
     if (k > 0 && !calm) {
       q.snow = Math.max(q.snow, 0.75 * k); q.bright *= 1 - 0.7 * k; q.track = 2 * k + q.track * (1 - k);
       q.desat = Math.max(q.desat, 0.6 * k); q.sat *= 1 - k;
@@ -6148,7 +6203,7 @@ function mirrorseaBoot() {
      object fills the frame and the frosted bar is the view through it, and in the climax the
      scene is found to be one room of a mirror hall that the camera then falls back into. */
   function planB80(t, g, ai, s, o) {
-    var q = planB76(t, g, ai, s, { noGap33: true }), k, x, e, r, d, ph, PI = Math.PI, nx = o && o.x82;   // (nx: the sixth cut does these parts its own way)
+    var q = planB76(t, g, ai, s, { noGap33: true, noGap137: o && o.x83 }), k, x, e, r, d, ph, PI = Math.PI, nx = o && o.x82;   // (nx: the sixth cut does these parts its own way)
     var bn = Math.floor((t - 0.26) / 2) + 1;
     var kk = fe('kick', t);
     var SKIM = { y: 0.75, yaw: 0.36, pitch: 0.09, focal: 1.2, cDist: 15, cY: 4.2, drift: 0.5 },
@@ -6341,8 +6396,8 @@ function mirrorseaBoot() {
      a tower and we fly through it; the other side is the neon water, which turns out to be
      the door at the end of a corridor of mirrors; we fly down the corridor and the door opens
      on the C. */
-  function planB82(t, g, ai, s) {
-    var q = planB80(t, g, ai, s, { x82: true }), k, x, e, r, d, ph, n, i, PI = Math.PI;
+  function planB82(t, g, ai, s, o) {
+    var q = planB80(t, g, ai, s, { x82: true, x83: o && o.x83 }), k, x, e, r, d, ph, n, i, PI = Math.PI;
     var bn = Math.floor((t - 0.26) / 2) + 1, bp = (t - bar(bn)) / 2;
     var kk = fe('kick', t), be = s.bellE || 0;
     var TOP = { y: 13, pitch: -0.75, focal: 1.0, drift: 0.3 };
@@ -6504,6 +6559,162 @@ function mirrorseaBoot() {
     if (calm && q.cam) q.cam.roll = 0;
     return q;
   }
+  /* The seventh cut (build 83): the sixth, with five passages made again and the rest left alone.
+     - 1:36 to 1:52 is a tape recorded over itself. Four programmes follow one another (the void,
+       the neon city, the water from above, the C close up), and bands of the screen go on showing
+       moments of the earlier ones. Each off-beat bass hit makes more bands stick and knocks the
+       stuck ones sideways; in the gaps between hits rainbow afterimages pile up, and the next hit
+       wipes them; the hats pull one colour out of place; glass stays clear in the middle of it.
+       The tape gets worse at putting the picture back, until every band has run into a stripe,
+       and those are the stripes of the next passage.
+     - The riser before 2:40 no longer spends the drop: the picture is pressed into a narrowing
+       band that leans and slips, and the whole screen only comes back when the bass does.
+     - 4:04 to 4:15 is the wave, not the kaleidoscope: the city goes dark behind it, another copy
+       of it is stacked on with every other beat, the stack bends and tears, and all of it is
+       pressed into the one white line the film began with. Dark. The hat lights the line. The
+       drop opens on a whole picture at once.
+     - The climax's hall of mirrors is the fifth cut's and the sixth's together: the flat wall of
+       mirrored rooms comes first, its rooms swing back into the walls of the corridor, and we go
+       down the corridor into the C. The static before it is in every other room, not over all. */
+  function planB83(t, g, ai, s) {
+    var q = planB82(t, g, ai, s, { x83: true }), k, x, e, r, d, ph, n, u, m, PI = Math.PI;
+    var bn = Math.floor((t - 0.26) / 2) + 1, bp = (t - bar(bn)) / 2, beat = (t - 0.26) / 0.5;
+    var kk = fe('kick', t), he = s.hatE || 0, hb = s.burstE || 0;
+    var DROP = 256.23;
+    function slips(t0, t1, every, amt) {              // the vertical hold slips and catches, one way and then the other
+      if (calm || t < t0 || t >= t1) return 0;
+      var sx = (t - t0) / every, si = Math.floor(sx); sx -= si;
+      return amt * Math.pow(1 - sx, 3) * (si % 2 ? -1 : 1);
+    }
+    function gap(at, len) { return t >= at && t < at + len ? Math.min(1, (t - at) / 0.05, (at + len - t) / 0.04) : 0; }
+    q.hatChroma = 0;
+    switch (q.sec) {
+    case 3: q.hatChroma = 0.007; break;               // the hats pull the red and the blue a little apart
+    case 6:
+      if (t < bar(57) + 1.2) {
+        x = Math.min(1, Math.max(0, (t - bar(49)) / 16));   // how far through the tape we are
+        ph = Math.min(3, Math.floor(x * 4));
+        m = { stick: [0.8, 1.0, 1.25, 2.0][ph], hold: [[0.35, 0.9], [0.5, 1.3], [0.8, 1.9], [2, 4]][ph], jolt: 0.1 + 0.22 * x, slip: 0.04 + 0.16 * x,
+              regen: 0.1 + 0.45 * x, all: [0, 0.2, 0.4, 0.6][ph], hue: 0.5 + 1.1 * x, flat: 0 };
+        if (ph === 2) m.flat = 0.22 * sm(bar(53), bar(55), t);
+        if (ph === 3) { m.flat = 0.22 + 0.78 * Math.pow(sm(bar(55), bar(57) - 0.3, t), 1.5); m.all = 0.6 + 0.4 * sm(bar(55) + 1, bar(57) - 0.6, t); }
+        if (t >= bar(57)) { m.stick = 0; m.all = 0; m.flat = 1; m.hold = [0, 0.01]; }   // the stripes let go, each in its own time
+        q.mem = m; q.under = ph >= 2 ? 2 : 0;       // (later on, whatever tears shows a kept moment as well)
+        if (bn < 57) {
+          q.hyd = [7, 'objects']; q.logo = 'orb'; q.scope = 'off';
+          q.ir = 0; q.warp = 0; q.slit = 0; q.sag = 0; q.feed = 0; q.sol = 0; q.hitSol = 0; q.cyc = 0; q.colz = 0; q.tunnel = 0.2;
+          q.bend = 0.05 + 0.1 * g; q.btype = 4; q.mix = 0.05; q.loop = 0.3; q.dirt = 0.4; q.burst = 0.1;
+          q.intf = 0.05; q.bleed = 0.3; q.drift = 0.15; q.sat = 0.35; q.inv = 0; q.hitFlip = 0;
+          q.blk = 1; q.con = 0.6; q.glow = 0.4; q.bright = 0.92; q.heave = 1 + 0.8 * g;
+          q.hitRip = [0.45, 0.6, 0.8, 0.8][ph]; q.track = 0.2 + 1.3 * hb * (0.25 + 0.75 * x);   // the tracking goes with each hit, worse as it goes on
+          q.hatChroma = 0.012;
+          // between the hits the colour piles up behind everything that moves; a hit takes it all away at once
+          q.after = hb > 0.45 ? 0 : 0.38; q.linger = 0.6; q.trails = hb > 0.45 ? 0 : 0.17; q.hue = 0.9; q.stut = 0.2;
+          q.hero = null; q.camT = 0; q.cglow = 0.9; q.rays = 0;
+          if (ph === 0) {                             // the void, low and fast, the C ahead
+            e = (t - bar(49)) / 4;
+            q.scene = 6; q.cut = 0; q.speed = 2.2; q.cam = shot({ y: 0.9, pitch: 0.1, focal: 0.95, cDist: mixn(30, 13, e), cY: 5.2, drift: 0.4 }); q.rays = 0.4;
+          } else if (ph === 1) {                      // the neon city going by; one piece of glass comes through, clear
+            e = (t - bar(51)) / 4;
+            q.scene = 4; q.cut = 0; q.speed = 1.8; q.cam = shot({ y: 0.75, yaw: 0.36, pitch: 0.09, focal: 1.2, cDist: 15, cY: 4.2, drift: 0.5 });
+            if (e > 0.3) { u = (e - 0.3) / 0.7; q.hero = { x: mixn(1.2, 2.6, u), y: 2.1, z: mixn(15, -1.4, u), r: 1.6, kind: 8, thru: 1 }; m.spare = 1; m.spareR = 1.15; }
+          } else if (ph === 2) {                      // the water from above, turning
+            q.scene = 5; q.cut = 0; q.speed = 1.4; q.cam = shot({ y: 13, pitch: -0.75, focal: 1.0, drift: 0.3, roll: 0.16 * (t - bar(53)) });
+            q.colz = 0.3; q.pal = 2; q.cglow = 0;
+          } else {                                    // the C, close and lit: the last thing the tape can still put together
+            e = (t - bar(55)) / 4;
+            q.scene = 6; q.cut = 0; q.speed = 1.2; q.logo = 'glass3d'; q.cglow = 1.3; q.rays = 0.6;
+            q.cam = shot({ y: 2.4, pitch: 0.25, focal: mixn(1.2, 1.4, e), cDist: 8, cY: 4.2, drift: 0.15 });
+            m.spareC = 1 - sm(bar(56), bar(56) + 1.2, t);
+          }
+        }
+      }
+      break;
+    case 8:
+      if (t >= bar(77)) {
+        // the riser: the picture is pressed into a band that gets narrower, leans, and slips; nothing
+        // flashes, and nothing is as bright as what the bass will bring
+        r = sm(bar(77), 159.6, t);
+        q.flash = 0; q.sol = 0; q.snow = 0;
+        q.squeeze = 0.68 * Math.pow(r, 1.3);
+        q.hskew = 0.22 * r * r; q.track = 0.4 + 1.2 * r; q.vshift += slips(bar(78), 159.7, 1.0, 0.04 + 0.1 * r);
+        q.drift = 0.4 * r + 1.3 * r * r; q.bright *= 1 - 0.2 * r; q.sat = 0.3; q.glow = 0.25; q.rays = 0.2;
+        if (t > 159.76) { q.squeeze = 0.68 + 0.28 * sm(159.76, 160.1, t); q.mfade = 0.6; }   // the held breath: almost a line
+      }
+      break;
+    case 9: q.hatChroma = 0.007; q.cglow = (q.cglow || 0) + 0.5 * he; break;   // a hat catches the glass
+    case 14:
+      q.hyd = [6, 'objects']; q.mfade = 1; q.sol = 0; q.snow = 0; q.blk = 1; q.con = 0.5; q.feed = 0; q.rays = 0;
+      if (bn < 123) { k = 1 - sm(bar(121), bar(122), t); q.echo = 0.7 * k; q.echoN = 5; q.echoD = 0.062 + 0.05 * (1 - k); }   // the bells' echoes drift up and away
+      else {
+        // the wave. The city goes dark behind it from the sky down; with every other beat another
+        // copy of it is stacked on, above and below; the stack leans, bends and tears on the beat;
+        // then all of it is pressed flat into one white line
+        d = t - bar(123); k = sm(bar(123), bar(124), t); u = sm(bar(125), bar(127), t); e = sm(bar(127), 255.2, t);
+        n = Math.floor(d); x = d - n;
+        q.scope = 'overlay'; q.look = 0; q.sgain = 1.3 - 0.35 * sm(0, 3, d); q.sthick = 0.8; q.scopeHue = 0.09 * t;   // (the wave is one thin line again, and then many)
+        q.cover = [1, mixn(1.2, -0.12, k)];
+        q.echo = 1.5; q.echoN = Math.min(8, n + Math.min(1, x * 8)); q.echoD = -(0.085 + 0.012 * u * Math.sin(t * 2.1));
+        q.rip = calm ? 0 : 0.9 * u * (1 - e) * Math.exp(-(beat - Math.floor(beat)) * 0.5 * 11); q.ripSeed = Math.floor(beat) * 1.618 % 97;
+        q.hskew = 0.3 * u * (1 - e); q.wow = 0.8 * u; q.track = 0.3 + 0.9 * u * (1 - e); q.vshift += slips(bar(125), bar(127), 2.0, 0.05 * u);
+        q.bend = 0.04 + 0.2 * u * (1 - e); q.btype = 2; q.mix = 0.04; q.dirt = 0.3;
+        q.trails = 0.2; q.hue = 0.8; q.after = 0.25; q.intf = 0.1 * u; q.drift = 0.2 + 0.5 * u * (1 - e); q.bleed = 0.4; q.glow = 0.65; q.sat = 0.6; q.cyc = 0;
+        q.collapse = 0.985 * Math.pow(e, 1.5); q.wide = 1;
+      }
+      break;
+    case 15:
+      ph = Math.floor((bn - 129) / 2); d = t - DROP;
+      q.flash = 0; q.hatChroma = 0.006;
+      if (ph < 2) {
+        // the drop opens on the whole picture at once: no white before it, and the three colours only a little apart
+        u = sm(0.4, 3, d);                            // (the damage comes back in after the picture has been seen)
+        q.drift = 0.2 + (d < 1.2 ? 0.8 * Math.exp(-d * 6) : 0);
+        q.intf = mixn(0.03, q.intf, u); q.sat = mixn(0.25, q.sat, u); q.trails = mixn(0.08, q.trails, u); q.after = mixn(0.08, q.after, u);
+        q.bend *= u; q.mix *= u; q.burst *= u; q.hitSol *= u; q.hitRip = (q.hitRip || 0) * u; q.hitFlip = (q.hitFlip || 0) * u;
+        q.con = 0.85; q.blk = 1; q.rays = Math.max(q.rays || 0, 0.8 * (1 - u));
+        q.cglow = (q.cglow || 0) + 0.5 * he;
+      } else if (ph === 2) {
+        q.hyd = [18, 'screen']; q.hv = { door: 1, z: 0, n: 2, ox: 0, oy: 0, fold: 1, mw: 1, edge: 1, trail: 0, snow: 0 };
+      } else if (ph < 6) {
+        q.logo = 'glass3d'; q.hyd = [18, 'screen'];
+        q.con = 0.5; q.bend = 0.05; q.mix = 0; q.trails = 0.12; q.after = 0.12; q.burst = 0.2; q.sol = 0; q.warp = 0; q.feed = 0;
+        q.slit = 0; q.track = 0.3; q.blk = 1; q.smear = 0.4; q.colz = 0; q.cyc = 0; q.hitSol = 0; q.drift = 0.2;
+        if (bn === 135) {
+          // the water is one room of a flat wall of mirrored rooms: it draws back until the wall is five rooms across
+          d = t - bar(135); e = 1 - Math.pow(1 - Math.min(1, d / 1.7), 3);
+          q.scene = 5; q.cut = 0; q.cam = shot({ y: 13, pitch: -0.75, focal: 1.0, drift: 0.3, roll: 0.2 * (t - bar(133)) });
+          q.colz = 0.3; q.pal = 2; q.cyc = 0.3; q.intf = 0.3; q.drift = 0.3;
+          q.feed = 0.6 * (1 - sm(0, 1.0, d)); q.fzoom = 0.6; q.fspin = 0.3;
+          q.hv = { door: Math.exp(Math.log(0.2) * e), z: 0, n: 2, ox: 0, oy: 0, fold: 0, mw: 3, edge: 1 - 0.5 * e, trail: 0.3 * e, snow: 0 };
+        } else if (bn === 136) {
+          // every room cuts at once to the C, lit, close: the wall of ornament; and then static, in every other room
+          d = t - bar(136);
+          q.scene = 1; q.cut = 0; q.cam = shot({ y: 2.4, pitch: 0.25, focal: 1.3, cDist: 8, cY: 4.2, drift: 0.15 });
+          q.cglow = 1.2; q.bright = 0.8; q.con = 0.75; q.cyc = 0.2; q.intf = 0.25;
+          q.hv = { door: 0.2 * (1 - 0.04 * kk), z: 0, n: 2, ox: 0, oy: 0, fold: 0, mw: 3, edge: 0.12, trail: 0.2, snow: 0.95 * gap(bar(137) - 0.4, 0.4) };
+        } else {
+          // the rooms swing back and are the walls of a corridor (137, 138), the whole of it turning
+          // once over as it goes; then down the corridor, faster all the time, into the door (139, 140)
+          d = t - bar(137); x = d / 8; e = sm(0, 4.2, d);
+          q.scene = 6; q.cut = 3; q.cam = shot({ y: 2.4, pitch: 0.25, focal: 1.3, cDist: 8, cY: 4.2, drift: 0.15, roll: 2 * PI * sm(bar(137), bar(141), t) });
+          q.cglow = 1.2; q.bright = 0.8; q.con = 0.8; q.cyc = 0.15 + 0.2 * e; q.hitSol = 0.35; q.intf = 0.3;
+          u = Math.max(0, (d - 4) / 4);
+          q.hv = { door: 0.2 * Math.exp(Math.log(1 / 0.2) * Math.pow(u, 2.2)), z: 0.12 * d * d * e + 0.04 * kk * e, n: 2,
+                   ox: 0.04 * e * (1 - u) * Math.sin(d * 0.9), oy: 0.03 * e * (1 - u) * Math.sin(d * 1.3 + 1), fold: e * e * (3 - 2 * e), mw: 3,
+                   edge: 0.12 * (1 - u), trail: (0.15 + 0.3 * e) * (1 - sm(0.8, 1, u)), snow: 0 };
+        }
+      }
+      break;
+    }
+    if (t >= 255.2 && t < DROP) {
+      // dark, but for what is left of the line; the hat lights it, silver, split into colours; then the drop
+      q.collapse = 0.985; q.wide = 1; q.flash = 0; q.rip = 0; q.hskew = 0; q.vshift = 0; q.track = 0; q.split = 0; q.drift = 0; q.squeeze = 0;
+      q.mfade = t < 255.26 ? 1 : 0.1 * Math.exp(-(t - 255.26) * 4);
+      d = t - 255.72; q.glint = d >= 0 ? Math.exp(-d * 5) : 0;
+    }
+    if (calm && q.cam) q.cam.roll = 0;
+    return q;
+  }
   function showStep(dt, now) {
     var act = SH.want && isLost() && (!VISIT || V.started);
     if (act && !SH.data) { showLoad(); act = false; }
@@ -6519,7 +6730,7 @@ function mirrorseaBoot() {
     if (VISIT && !V.dockAt && t > V.song.drop + 2.5) { V.dockAt = now / 1000; V.showDock(); }   // the links, once the kick is in
     var s = SH;
     var g = fe('growl', t), ai = fe('air', t);        // the bass growl and the air (hats, risers), 0 to 1
-    var q = (SHOW_CUTS[s.ver] || planB82)(t, g, ai, s), k2;
+    var q = (SHOW_CUTS[s.ver] || planB83)(t, g, ai, s), k2;
     if (s.dbg) for (k2 in s.dbg) q[k2] = s.dbg[k2];   // for testing: hold any part of the plan
     s.sec = q.sec;
     showReveal(q.rev, t, now / 1000);
@@ -6545,6 +6756,11 @@ function mirrorseaBoot() {
     if (hit > 0) { s.bellE = Math.max(s.bellE, hit); s.bellSeed = (s.bellSeed + 2.399) % 62.83; }
     s.bellE *= Math.exp(-dt * 4.5);
     s.bellAmt = (q.bell || 0) * s.bellE;
+    // the hats: each one a short flick (the plan decides what it moves)
+    var hl = SH.data.hats, hh = 0;
+    if (jump) { s.hatIx = 0; while (s.hatIx < hl.length && hl[s.hatIx][0] <= t) s.hatIx++; }
+    while (s.hatIx < hl.length && hl[s.hatIx][0] <= t) { hh = Math.max(hh, hl[s.hatIx][1]); s.hatIx++; }
+    s.hatE = Math.max(s.hatE * Math.exp(-dt * 11), hh);
     // the camera: a new shot cuts, or eases over camT seconds
     if (!q.cam) s.cam = null;
     else if (!s.cam || first || !(q.camT > 0)) s.cam = q.cam;
@@ -6567,13 +6783,16 @@ function mirrorseaBoot() {
     s.pS = q.cover ? [q.cover[0], q.cover[1], q.sthick || 0, 0] : [0, 0, q.sthick || 0, 0];
     s.sGain = q.sgain || 1; s.cMask = q.cmask || 0; s.cScale = q.cscale || 1;
     window.sv = q.hv || null;                         // for the show's own Hydra code (the mirror corridor)
+    s.pO = [q.wide ? 1 : 0, 0, q.glint || 0, calm ? 0 : (q.squeeze || 0)];
+    showMem(q.mem, q.hero, t, dt, jump);
+    if (s.memP[0] > 0 && q.under === 2) s.pN[3] = 1;   // (what tears shows a kept moment too)
     if (jump) s.snapHas = -1;
     s.heave = q.heave || 1; s.scopeHue = q.scopeHue == null ? null : q.scopeHue;
     // frames repeated at a sixteenth note: draw only the first frame of each slot
     var hold = q.hold;
     if (q.repeat > 0) { var sl = Math.floor(t / q.repeat); hold = sl === s.slot; s.slot = sl; } else s.slot = -1;
     s.hold = hold;
-    s.pA = [q.blur, q.desat, q.bright, q.chroma]; s.pB = [q.snow, q.pix, q.tunnel, q.flash]; s.pC = [q.tint[0], q.tint[1], q.tint[2], q.scan]; s.pD = [q.vshift, q.mfade];
+    s.pA = [q.blur, q.desat, q.bright, q.chroma + (calm ? 0 : (q.hatChroma || 0) * s.hatE)]; s.pB = [q.snow, q.pix, q.tunnel, q.flash]; s.pC = [q.tint[0], q.tint[1], q.tint[2], q.scan]; s.pD = [q.vshift, q.mfade];
     var hb = calm ? 0 : s.burstE;                     // the off-beat hits can also flip the colours for an instant
     s.pE = [Math.min(1, (q.sol || 0) + (q.hitSol || 0) * hb), q.cyc || 0, q.bleed || 0, calm ? 0 : (q.track || 0)];
     s.pF = [q.intf || 0, Math.min(1, (q.inv || 0) + (hb > 0.5 ? q.hitInv || 0 : 0)), q.drift || 0, q.sat || 0];   // (the negative snaps on and off; faded, it is only grey)
@@ -6598,9 +6817,96 @@ function mirrorseaBoot() {
     gl.uniform4f(PU.uShL, s.pL[0], s.pL[1], s.pL[2], s.pL[3]);
     gl.uniform4f(PU.uShM, s.pM[0], s.pM[1], s.pM[2], s.pM[3]);
     gl.uniform4f(PU.uShN, s.pN[0], s.pN[1], s.pN[2], s.pN[3]);
-    if (s.snapTex && (s.pK[0] > 0 || s.pK[1] > 0 || s.pN[2] > 0 || s.pN[3] > 0)) {
+    gl.uniform4f(PU.uShO, s.pO[0], s.pO[1], s.pO[2], s.pO[3]);
+    gl.uniform4f(PU.uMemP, s.memP[0], s.memP[1], s.memP[2], s.memP[3]);
+    if (s.memP[0] > 0) { gl.uniform4f(PU.uMemQ, s.memQ[0], s.memQ[1], s.memQ[2], s.memQ[3]); gl.uniform3fv(PU.uMem, s.memU); }
+    if (s.snapTex && (s.pK[0] > 0 || s.pK[1] > 0 || s.pN[2] > 0 || s.pN[3] > 0 || s.memP[0] > 0)) {
       gl.activeTexture(gl.TEXTURE0 + snapUnit); gl.bindTexture(gl.TEXTURE_2D, s.snapTex); gl.uniform1i(PU.uSnap, snapUnit); gl.activeTexture(gl.TEXTURE7);
     } else gl.uniform1i(PU.uSnap, 6);
+  }
+  /* The tape recorded over itself. The screen is ten bands of uneven height. A band can stop
+     showing the picture and show instead what was there at some earlier moment (the kept frame,
+     which is recorded a band at a time); each off-beat bass hit makes more of them stick, knocks
+     the stuck ones sideways, and sometimes records a stuck band over again, slip and all. They
+     let go after a while, each at its own speed. The plan says how hard all of this goes. */
+  var MEMTOP = [0.07, 0.15, 0.24, 0.31, 0.43, 0.5, 0.61, 0.72, 0.84, 1.0];
+  function showMem(m, hero, t, dt, jump) {
+    var s = SH, i, b, n, k, need, got = 0;
+    if (!m || calm || snapUnit < 0) { s.mem = null; s.memOps = null; s.memP[0] = 0; return; }
+    if (!s.mem || jump) {
+      s.mem = { b: [], seed: 7 };
+      for (i = 0; i < 10; i++) s.mem.b.push({ a: 0, rest: 0, kick: 0, until: 0, rec: 0, fade: 0.1 });
+      s.memOps = ['all'];                             // begin with the whole of this frame
+    }
+    var M = s.mem, ops = s.memOps || (s.memOps = []);
+    function rnd() { M.seed = (M.seed * 1.618 + 0.731) % 97; return hsh(M.seed); }
+    function stick(b, i, hold) { b.rec = 1; ops.push(i); b.until = t + hold; b.rest = (rnd() - 0.5) * (m.slip || 0); b.kick = 0; b.fade = 0.04 + 0.5 * rnd() * rnd(); }
+    for (i = 0; i < 10; i++) { b = M.b[i]; if (b.rec) { b.rec = 0; b.a = 1; } if (b.a > 0.5) got++; }   // (what was asked for last frame is on the tape now)
+    if (s.offHit || m.hit) {
+      n = m.stick || 0; n = Math.floor(n) + (rnd() < n - Math.floor(n) ? 1 : 0);
+      for (k = 0; k < n; k++) {
+        i = Math.floor(rnd() * 10) % 10; b = M.b[i];
+        if (b.a < 0.5 && !b.rec) { stick(b, i, m.hold[0] + rnd() * (m.hold[1] - m.hold[0])); got++; }
+        else if (b.a >= 0.5 && rnd() < (m.regen || 0)) ops.push(i);
+      }
+      for (i = 0; i < 10; i++) {
+        b = M.b[i];
+        if (b.a > 0.5) { b.kick = (rnd() - 0.5) * 2 * (m.jolt || 0); if (rnd() < 0.3) b.rest += (rnd() - 0.5) * (m.slip || 0); }
+      }
+    }
+    need = Math.round((m.all || 0) * 10);             // at least this many are stuck, come what may
+    for (k = 0; k < 10 && got < need; k++) {
+      i = (k * 7 + 3) % 10; b = M.b[i];
+      if (b.a < 0.5 && !b.rec) { stick(b, i, 1 + 2 * rnd()); got++; }
+    }
+    for (i = 0; i < 10; i++) {
+      b = M.b[i];
+      if (b.a > 0 && !b.rec && t > b.until && (got > need || b.a < 0.999)) { if (b.a > 0.999) got--; b.a = Math.max(0, b.a - dt / b.fade); }
+      b.kick *= Math.exp(-dt * 10);
+      s.memU[i * 3] = MEMTOP[i]; s.memU[i * 3 + 1] = b.a; s.memU[i * 3 + 2] = b.rest + b.kick;
+    }
+    s.memP = [1, m.flat || 0, m.hue || 0, 0];
+    s.memQ = [0.5, 0.5, 0, 0];
+    if (m.spare && hero) {                            // the glass stays clear of it
+      var pr = showProject(hero.x - s.camU[0], hero.y - s.camU[1], hero.z);
+      if (pr) s.memQ = [pr[0], pr[1], hero.r * pr[2] * (m.spareR || 1), m.spare];
+    } else if (m.spareC > 0) { var cs = showCScreen(); if (cs[3] > 0) s.memQ = [cs[0], cs[1], cs[2] * 1.25, m.spareC]; }
+  }
+  function showKeep() {                               // straight after a finished frame is drawn: keep it, or the bands of it that were asked for
+    var s = SH, W = canvas.width, H = canvas.height, ops = s.memOps, i, y0, y1;
+    if (!s.on || !(snapUnit > 0) || !(s.snapNow || (ops && ops.length))) return;
+    gl.activeTexture(gl.TEXTURE0 + snapUnit);
+    if (!s.snapTex) {
+      s.snapTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, s.snapTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    } else gl.bindTexture(gl.TEXTURE_2D, s.snapTex);
+    try {
+      if (s.snapNow || s.snapW !== W || s.snapH !== H || (ops && ops[0] === 'all')) {
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, W, H, 0); s.snapW = W; s.snapH = H;
+        s.snapHas = s.snapNow ? s.snapWant : -1;
+      } else {
+        for (i = 0; i < ops.length; i++) {
+          y0 = ops[i] ? Math.round(MEMTOP[ops[i] - 1] * H) : 0; y1 = Math.round(MEMTOP[ops[i]] * H);
+          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, y0, 0, y0, W, y1 - y0);
+        }
+        s.snapHas = -1;
+      }
+    } catch (e) { s.snapHas = -1; }
+    s.snapNow = false; if (ops) ops.length = 0;
+    gl.activeTexture(gl.TEXTURE7);
+  }
+  function showProject(vx, vy, vz) {                  // a point (given from the camera, along the world's axes) on the screen: x, y, and the screen heights one unit is there
+    var cu = SH.camU;
+    var cyw = Math.cos(cu[3]), syw = Math.sin(cu[3]), cp = Math.cos(cu[4]), sp = Math.sin(cu[4]);
+    var fx = syw * cp, fy = sp, fz = cyw * cp, rl = Math.sqrt(fz * fz + fx * fx) || 1, rx = fz / rl, rz = -fx / rl;
+    var ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx;
+    var cr2 = Math.cos(cu[2]), sr2 = Math.sin(cu[2]);
+    var r2x = rx * cr2 + ux * sr2, r2y = uy * sr2, r2z = rz * cr2 + uz * sr2;
+    var u2x = fy * r2z - fz * r2y, u2y = fz * r2x - fx * r2z, u2z = fx * r2y - fy * r2x;
+    var zz = vx * fx + vy * fy + vz * fz;
+    if (zz < 0.6) return null;
+    return [0.5 + (vx * r2x + vy * r2y + vz * r2z) / zz * cu[5] / (2 * cu[6]), 0.5 + (vx * u2x + vy * u2y + vz * u2z) / zz * cu[5] / 2, cu[5] / 2 / zz];
   }
   function showCScreen() {                            // the C on the screen: x, y, half its height (in screen heights), 1 if it is in front of us
     var s = SH, cu = s.camU, cx = 0.5, cy = 0.5, cr = 0, vis = 0;
