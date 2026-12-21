@@ -1,0 +1,29 @@
+name: Deploy pixel visualizer to GitHub Pages
+
+# Publishes pixel/ to the gh-pages branch under /pixel/ only, leaving the card game at the
+# site root and the Mirrorsea visualizer under /visualizer/ untouched.
+# Live at https://cquach88.github.io/ubiquitous-palm-tree/pixel/
+
+on:
+  push:
+    branches: [main, claude/peaceful-shannon-21j0lp]
+    paths: ['pixel/**', '.github/workflows/deploy-pixel.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./pixel
+          destination_dir: pixel

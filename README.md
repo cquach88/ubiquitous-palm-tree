@@ -243,3 +243,21 @@ The simulation test (`src/core/sim.test.ts`) plays 200 seeded AI-vs-AI games to
 completion, asserting card-conservation and hand-size invariants at every step
 and validating every winning hand — a good safety net when experimenting with
 rule changes.
+
+## Pixelsea visualizer
+
+`pixel/` holds a pixel art music visualizer, separate from the card game. It is the
+[Mirrorsea](https://cquach88.github.io/ubiquitous-palm-tree/visualizer/) visualizer's ideas
+drawn on a small grid of virtual pixels in a 16 color palette:
+https://cquach88.github.io/ubiquitous-palm-tree/pixel/
+
+- **No build step.** Four plain files: `index.html` (page and styles), `shaders.js` (the
+  picture), `audio.js` (listening: spectrum, kick, snare, hat, tempo), `app.js` (everything
+  else). Serve the folder and open it.
+- **Music sources:** microphone, computer audio, a song file, a built-in chip tune, and
+  Lost (loaded from the Mirrorsea visualizer's `media/` folder on the website, along with
+  its kick map, show measurements and Hydra).
+- **Add `?visitor`** for the landing page version: black, a play button, then the song
+  opens the picture.
+- **Deploys** to `/pixel/` on GitHub Pages by `.github/workflows/deploy-pixel.yml`,
+  leaving the game and `/visualizer/` in place.
