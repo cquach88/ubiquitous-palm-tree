@@ -52,7 +52,7 @@
       skyTop: [0.05, 0.02, 0.20], skyHor: [1.0, 0.25, 0.55], sunCol: [1.0, 0.82, 0.25], sunAz: 0.0, sunEl: 0.15,
       terA: [0.10, 0.05, 0.30], terB: [0.02, 0.60, 0.75], water: [0.06, 0.02, 0.18],
       pilCol: [0.06, 0.0, 0.14], sphTint: [1.0, 0.7, 0.95], aur: [0.1, 0.95, 1.0],
-      A: [11.0, 1.0, 0.0, 0.0], B: [6.0, 1.1, 0.0, 0.10], C: [0.004, 1.3, 0.8, 1.0], speed: 3.4 },
+      A: [11.0, 1.0, 0.0, 0.0], B: [0.0, 1.1, 0.0, 0.10], C: [0.004, 1.3, 0.8, 1.0], speed: 3.4, D: [0, 0, 0, 1] },   // a city: towers instead of mountains
     { name: 'Color Bars', bars: true,
       skyTop: [0.0, 0.0, 0.0], skyHor: [0.2, 0.2, 0.2], sunCol: [1, 1, 1], sunAz: 0, sunEl: 0.2,
       terA: [0.3, 0.3, 0.3], terB: [0.5, 0.5, 0.5], water: [0.1, 0.1, 0.1],
@@ -63,7 +63,7 @@
   function lin(c) { return c.map(function (v) { return Math.pow(v, 2.2); }); }
   function flat(s) {
     return [].concat(lin(s.skyTop), lin(s.skyHor), lin(s.sunCol), [s.sunAz, s.sunEl], lin(s.terA), lin(s.terB), lin(s.water),
-      lin(s.pilCol), lin(s.sphTint), lin(s.aur), s.A, s.B, s.C, [s.speed]);
+      lin(s.pilCol), lin(s.sphTint), lin(s.aur), s.A, s.B, s.C, [s.speed], s.D || [0, 0, 0, 0]);
   }
   var sceneIx = 0, P = flat(SCENES[0]), Pfrom = P.slice(), Pto = P.slice(), blend = 1, blendDur = 5, sceneClock = 0, barsOn = false;
   function setScene(i, instant, dur) {
@@ -116,7 +116,8 @@
     var pi = Math.round(KV.pal);
     if (pi === 0 || pi === 5) {
       // a scene change turns each color of the palette into its counterpart
-      if (blend < 1 && (SCENES[sceneIx].bars || fromBars)) {
+      if (SH.on) { if (barsOn) for (var b = 0; b < 48; b++) palA[b] = BARS_PAL[(b / 3) | 0][b % 3]; else scenePalette(P, palA); }
+      else if (blend < 1 && (SCENES[sceneIx].bars || fromBars)) {
         var k = blend * blend * (3 - 2 * blend);
         if (fromBars) for (var i = 0; i < 48; i++) palTmp[i] = BARS_PAL[(i / 3) | 0][i % 3]; else scenePalette(Pfrom, palTmp);
         if (SCENES[sceneIx].bars) for (i = 0; i < 48; i++) palTmp2[i] = BARS_PAL[(i / 3) | 0][i % 3]; else scenePalette(Pto, palTmp2);
@@ -131,6 +132,54 @@
     }
     // palette B: the two colors the opening is drawn in
     palB[0] = 0.02; palB[1] = 0.02; palB[2] = 0.05; palB[3] = 0.96; palB[4] = 0.95; palB[5] = 0.90;
+    gradePalette();
+  }
+  /* The palette as it is shown. Colorize (a knob) and the Lost show's changes of colour
+     (tint, brightness, colour cycling, solarize, negative, contrast, deep blacks, fades) are
+     made to the 16 colours themselves, in the order the 3D show makes them to its picture,
+     so every pixel stays on the palette while the palette moves. */
+  var palO = new Float32Array(48);
+  var GR = { colz: 0, pal: 0, desat: 0, tint: [0.8, 0.86, 0.95], bright: 1, cyc: 0, sol: 0, flip: 0, inv: 0, sat: 0, con: 0, blk: 0, mfade: 1 };
+  function gradeReset() { GR.colz = 0; GR.desat = 0; GR.bright = 1; GR.cyc = 0; GR.sol = 0; GR.flip = 0; GR.inv = 0; GR.sat = 0; GR.con = 0; GR.blk = 0; GR.mfade = 1; }
+  function lum3(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; }
+  function hue3(c, a) {                               // turn a color around the gray axis
+    var k = 0.57735, ca = Math.cos(a), sa = Math.sin(a), d = k * (c[0] + c[1] + c[2]) * (1 - ca);
+    return [c[0] * ca + k * (c[2] - c[1]) * sa + k * d, c[1] * ca + k * (c[0] - c[2]) * sa + k * d, c[2] * ca + k * (c[1] - c[0]) * sa + k * d];
+  }
+  function ss(a, b, x) { return sm(a, b, x); }
+  function cpal(t, ty, d) {                           // brightness mapped onto a palette: rainbow, thermal, chrome or neon
+    var i, c;
+    if (ty < 0.5) { c = []; for (i = 0; i < 3; i++) c.push((0.5 + 0.5 * Math.cos(6.2832 * (t * 1.6 + d + i * 0.335))) * ss(0, 0.12, t)); return c; }
+    if (ty < 1.5) {
+      c = mix3([0, 0, 0.06], [0.42, 0, 0.62], ss(0, 0.28, t)); c = mix3(c, [0.95, 0.14, 0.1], ss(0.25, 0.52, t));
+      c = mix3(c, [1, 0.76, 0.1], ss(0.5, 0.78, t)); return mix3(c, [1, 1, 1], ss(0.78, 1, t));
+    }
+    if (ty < 2.5) { var h = (t * 2 - 0.0001) % 1; return t < 0.5 ? mix3([0.1, 0.05, 0.02], [1, 0.86, 0.6], h * h) : mix3([0.04, 0.08, 0.34], [0.9, 0.97, 1], h); }
+    var b = t * 6 + d * 3, fb = Math.floor(b), e = Math.abs(b - fb - 0.5) * 2, n = [];
+    for (i = 0; i < 3; i++) { var v = 0.5 + 0.5 * Math.cos(6.2832 * (fb * 0.23 + i * 0.335)); n.push(v * v * 1.5 * (0.2 + 0.8 * e * e * e) * ss(0.03, 0.12, t)); }
+    return n;
+  }
+  function gradePalette() {
+    var g = GR, colz = SH.on ? g.colz : KV.tint, cpi = SH.on ? g.pal : KV.tpal;
+    if (!SH.on && colz < 0.003) { palO.set(palA); return; }
+    for (var i = 0; i < palN; i++) {
+      var c = [palA[i * 3], palA[i * 3 + 1], palA[i * 3 + 2]], l, cc, j;
+      if (colz > 0.003) c = mix3(c, cpal(clamp(lum3(c), 0, 1), cpi, time * 0.05), Math.min(1, colz * 1.4));
+      if (SH.on) {
+        l = lum3(c);
+        if (g.desat > 0.003) c = mix3(c, sc3(g.tint, l), g.desat);
+        c = sc3(c, g.bright);
+        if (g.cyc > 0.005) { var h = hue3(c, 6.2832 * (l * 1.3 + time * 0.12)), hl = lum3(h); c = mix3(c, [hl + (h[0] - hl) * (1 + 0.6 * g.cyc), hl + (h[1] - hl) * (1 + 0.6 * g.cyc), hl + (h[2] - hl) * (1 + 0.6 * g.cyc)], g.cyc); }
+        if (g.sol > 0.005) c = mix3(c, c.map(function (v) { return Math.abs(Math.sin(clamp(v, 0, 1) * 4.7124)); }), g.sol);
+        if (g.flip > 0.005) { var fl = hue3(c, Math.PI), fll = lum3(fl); c = mix3(c, [fll + (fl[0] - fll) * 1.3, fll + (fl[1] - fll) * 1.3, fll + (fl[2] - fll) * 1.3], g.flip * ss(0.28, 0.55, lum3(c))); }
+        if (g.inv > 0.005) c = mix3(c, c.map(function (v) { return 1 - clamp(v, 0, 1); }), g.inv);
+        if (g.sat > 0.005) { l = lum3(c); c = [l + (c[0] - l) * (1 + g.sat), l + (c[1] - l) * (1 + g.sat), l + (c[2] - l) * (1 + g.sat)]; }
+        if (g.con > 0.005) for (j = 0; j < 3; j++) { cc = clamp(c[j], 0, 1); c[j] = c[j] + (cc * cc * (3 - 2 * cc) - c[j]) * g.con; c[j] = Math.max(c[j] - 0.035 * g.con, 0) * (1 + 0.06 * g.con); }
+        if (g.blk > 0.005) for (j = 0; j < 3; j++) { c[j] = Math.max(c[j] - 0.09 * g.blk, 0) / (1 - 0.09 * g.blk); cc = clamp(c[j], 0, 1); c[j] = c[j] + (cc * cc * (1.6 - 0.6 * cc) - c[j]) * 0.75 * g.blk; }
+        c = sc3(c, g.mfade);
+      }
+      palO[i * 3] = clamp(c[0], 0, 1); palO[i * 3 + 1] = clamp(c[1], 0, 1); palO[i * 3 + 2] = clamp(c[2], 0, 1);
+    }
   }
   var fromBars = false;
 
@@ -230,11 +279,11 @@
     PXS = px;
     if (nw === W && nh === H && RT) return;
     W = nw; H = nh;
-    if (RT) { ['scn', 'pix', 'hist'].forEach(function (k) { freeTarget(RT[k]); }); ['fb', 'mx', 'tr', 'af'].forEach(function (k) { freeTarget(RT[k][0]); freeTarget(RT[k][1]); }); }
+    if (RT) { ['scn', 'pix', 'hist', 'stg', 'snap'].forEach(function (k) { freeTarget(RT[k]); }); ['fb', 'mx', 'tr', 'af'].forEach(function (k) { freeTarget(RT[k][0]); freeTarget(RT[k][1]); }); }
     HCOLS = Math.max(1, Math.min(6, Math.floor(MAXTEX / W))); HROWS = Math.max(1, Math.min(4, Math.floor(MAXTEX / H))); HN = HCOLS * HROWS;
-    RT = { scn: mkTarget(W, H), pix: mkTarget(W, H), hist: null,
+    RT = { scn: mkTarget(W, H), pix: mkTarget(W, H), hist: null, stg: mkTarget(W, H), snap: mkTarget(W, H),
            fb: [mkTarget(W, H), mkTarget(W, H)], mx: [mkTarget(W, H), mkTarget(W, H)], tr: [mkTarget(W, H), mkTarget(W, H)], af: [mkTarget(W, H), mkTarget(W, H)] };
-    histHead = 0;
+    histHead = 0; SH.snapHas = -1; SH.memOps = SH.mem ? ['all'] : null;
     if (hydraOn) hydraSize();
   }
   var histHead = 0;
@@ -275,7 +324,8 @@
   function inOut(v) { return v > 0.03 ? 'In ' + pct(v) : v < -0.03 ? 'Out ' + pct(-v) : 'Flat'; }
   var BEND_TYPES = ['Auto', 'Bits', 'Wrap', 'Tear', 'Swap', 'Smear', 'Repeat', 'All'];
   var WARP_TYPES = ['Tunnel', 'Swirl', 'Ripple', 'Pinch', 'Wobble', 'Mirrors'];
-  var SLIT_DIRS = ['Down', 'Up', 'Across', 'Center'];
+  var SLIT_DIRS = ['Down', 'Up', 'Across', 'Center', 'Bright'];
+  var TINTS = ['Rainbow', 'Thermal', 'Chrome', 'Neon'];
   var KNOB_SPECS = [
     { id: 'scene', name: 'Scene', min: 0, max: SCENES.length - 1, step: 1, def: 0, labels: SCENES.map(function (c) { return c.name; }),
       set: function (v) { if (v !== sceneIx) { fromBars = barsOn; setScene(v, false); } } },
@@ -306,7 +356,9 @@
     { id: 'fspin', name: 'Feedback spin', short: 'Spin', min: -1, max: 1, step: 0.02, def: 0.15, fmt: function (v) { return v > 0.03 ? 'Left ' + pct(v) : v < -0.03 ? 'Right ' + pct(-v) : 'None'; } },
     { id: 'slit', name: 'Slit scan', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct },
     { id: 'sdir', name: 'Slit scan direction', short: 'Scan', min: 0, max: SLIT_DIRS.length - 1, step: 1, def: 0, labels: SLIT_DIRS },
-    { id: 'sag', name: 'Sag and smear', short: 'Sag', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct }
+    { id: 'sag', name: 'Sag and smear', short: 'Sag', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct },
+    { id: 'tint', name: 'Colorize', min: 0, max: 1, step: 0.01, def: 0, fmt: offPct },
+    { id: 'tpal', name: 'Colorize palette', short: 'Colors', min: 0, max: TINTS.length - 1, step: 1, def: 0, labels: TINTS }
   ];
   function kPt(a, r) { var t = a * Math.PI / 180; return (24 + r * Math.sin(t)).toFixed(2) + ' ' + (24 - r * Math.cos(t)).toFixed(2); }
   function kArc(a0, a1, r) { return a1 - a0 < 0.5 ? '' : 'M' + kPt(a0, r) + 'A' + r + ' ' + r + ' 0 ' + (a1 - a0 > 180 ? 1 : 0) + ' 1 ' + kPt(a1, r); }
@@ -419,6 +471,7 @@
   function kickPower() { return TG.pulse.v === 0 ? A.kick.pulse : A.kickStr; }
   function stepState(dt) {
     var i, kick = kickNow(), kstr = kickPower();
+    camStep();
     // scene blending
     sceneClock += dt;
     if (blend < 1) {
@@ -445,10 +498,10 @@
     }
     punch *= Math.exp(-dt * 9);
     turn += (turnT - turn) * Math.min(1, dt * 10);
-    var wantShape = TG.shape.v === 2 ? 0 : 1;
+    var wantShape = SH.on ? 1 : TG.shape.v === 2 ? 0 : 1;
     shapeAmt += (wantShape - shapeAmt) * Math.min(1, dt * 3);
-    ridgeAmt += ((TG.ridge.v === 0 ? 1 : 0) - ridgeAmt) * Math.min(1, dt * 4);
-    glint *= Math.exp(-dt * 6);
+    ridgeAmt += (((SH.on ? SH.ridges : TG.ridge.v === 0) ? 1 : 0) - ridgeAmt) * Math.min(1, dt * 4);
+    if (!SH.on) glint *= Math.exp(-dt * 6);
     heave *= Math.exp(-dt * 5);
     // circuit bend: the music works the switches
     if (KV.bend > 0.003) {
@@ -474,7 +527,21 @@
       if (TRL.step) { TRL.t = KV.stutter * 0.22; TRL.seed = Math.random() * 50; }
     }
   }
-  function camX() { return 1.4 * Math.sin(time * 0.13 * (calm ? 0.4 : 1)); }
+  // The camera: x, height, roll, yaw, pitch, focal length, the picture's shape, whether the C
+  // stands in the world, its height and its distance ahead. On its own it glides; the Lost
+  // show holds composed shots (and leaves only a little of the glide in them).
+  var CU = [0, 1.9, 0, 0, 0.03, 1.45, 1.78, 0, 4.9, 21];
+  function camStep() {
+    var motion = calm ? 0.4 : 1, cm = SH.on ? SH.cam : null, dr = cm ? cm.drift : 1, aspect = W / H;
+    CU[0] = 1.4 * Math.sin(time * 0.13 * motion) * dr + (cm ? cm.x : 0);
+    CU[1] = (cm ? cm.y : 1.9) + (0.5 * Math.sin(time * 0.21) + 0.25 * A.bass) * dr;
+    CU[2] = 0.04 * Math.sin(time * 0.1) * motion * dr + (cm ? cm.roll : 0);
+    CU[3] = (0.18 * Math.sin(time * 0.11) + 0.05 * Math.sin(time * 0.37)) * dr + (cm ? cm.yaw : 0);
+    CU[4] = (cm ? cm.pitch : 0.03) + 0.05 * Math.sin(time * 0.17) * dr;
+    CU[5] = (aspect < 1 ? 1.05 : 1.45) * (cm ? cm.focal : 1) * (1 - (calm || SH.on ? 0 : 0.045 * A.beat));
+    CU[6] = aspect; CU[7] = SH.on && SH.cw > 0 ? 1 : 0; CU[8] = cm ? cm.cY : 4.9; CU[9] = cm ? cm.cDist : 21;
+  }
+  function camX() { return CU[0]; }
 
   /* ---------- Drawing one frame ---------- */
   var PR = {};
@@ -490,19 +557,23 @@
       return;
     }
     use(PR.scene); into(RT.scn);
-    var motion = calm ? 0.4 : 1, aspect = W / H;
-    var focal = (aspect < 1 ? 1.05 : 1.45) * (1 - (calm ? 0 : 0.045 * A.beat));
-    u2('uRes', W, H); u1('uTime', time); u1('uCamZ', camZ); u1('uFocal', focal);
-    gl.uniform3f(loc('uCam'), camX(), 1.9 + 0.5 * Math.sin(time * 0.21) + 0.25 * A.bass, 0.04 * Math.sin(time * 0.1) * motion);
-    u2('uLook', 0.18 * Math.sin(time * 0.11) + 0.05 * Math.sin(time * 0.37), 0.03 + 0.05 * Math.sin(time * 0.17));
+    var sh = SH.on, hero = sh ? SH.hero : null;
+    u2('uRes', W, H); u1('uTime', time); u1('uCamZ', camZ); u1('uFocal', CU[5]);
+    gl.uniform3f(loc('uCam'), CU[0], CU[1], CU[2]);
+    u2('uLook', CU[3], CU[4]);
+    u4('uHero', hero ? hero.x : 0, hero ? hero.y : 0, hero ? hero.z : 0, hero ? hero.r : 0);
+    u4('uHero2', hero ? hero.kind || 0 : 0, hero && hero.thru ? 1 : 0, 0, 0);
+    u4('uCW', sh ? SH.cw : 0, CU[8], CU[9], sh ? SH.cScale : 1);
+    u4('uBell', sh ? SH.cglow : 0, 0, 0, 0);
+    u4('uD', P[42], P[43], P[44], P[45]);
     u4('uAudio', A.bass, A.mid, A.treb, calm ? A.beat * 0.4 : A.beat);
     u4('uDrum', A.kick.env, A.snare.env, A.hat.env, A.energy);
     u3('uSkyTop', P, 0); u3('uSkyHor', P, 3); u3('uSunCol', P, 6);
     var az = P[9], el = P[10];
     gl.uniform3f(loc('uSun'), Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
     u3('uTerA', P, 11); u3('uTerB', P, 14); u3('uWater', P, 17); u3('uPilCol', P, 20); u3('uSphTint', P, 23); u3('uAur', P, 26);
-    u4('uA', P[29] * (1 + 0.35 * heave), P[30], P[31], P[32]);
-    u4('uB', P[33], P[34], P[35], P[36]);
+    u4('uA', P[29] * (sh ? SH.heave : 1 + 0.35 * heave), P[30], P[31], P[32]);   // in the Lost show the bass lifts the land
+    u4('uB', P[33], P[34] * (sh ? SH.objK : 1), P[35], P[36]);
     u4('uC', P[37], P[38], P[39], P[40]);
     var rv = ringBuf;
     for (var i = 0; i < 4; i++) {
@@ -510,9 +581,12 @@
       rv[i * 4] = rg.x; rv[i * 4 + 1] = rg.z; rv[i * 4 + 2] = 1 + rg.age * 24; rv[i * 4 + 3] = rg.age > 3 ? 0 : rg.str * Math.exp(-rg.age * 1.5);
     }
     gl.uniform4fv(loc('uRing[0]'), rv);
-    u4('uObj', TG.shape.v === 0 ? 1 : 0, punch, turn, shapeAmt);
-    u4('uLogoP', TG.logo.v === 0 ? 1 : TG.logo.v === 1 ? 2 : 0, logoAspect, 0.012 + 0.05 * A.beatEnv + 0.03 * A.snare.env, 0.5 * A.beatEnv + glint);
-    u4('uScope', TG.scope.v, 0.9, 0, 0);
+    u4('uObj', (sh ? SH.shapes : TG.shape.v === 0) ? 1 : 0, punch, turn, shapeAmt);
+    u4('uLogoP', sh ? (SH.logo === 'pixel-sky' ? 1 : 0) : TG.logo.v === 0 ? 1 : TG.logo.v === 1 ? 2 : 0, logoAspect, 0.012 + 0.05 * A.beatEnv + 0.03 * A.snare.env, 0.5 * A.beatEnv + glint);
+    u4('uScope', sh ? SH.scopeLook : TG.scope.v, 0.9, sh && SH.scopeHue != null ? ((SH.scopeHue % 1) + 1) % 1 : -1, 0);
+    u4('uScope2', sh ? SH.sGain : 1, sh ? SH.pS[2] : 0, sh ? SH.pS[0] : 0, sh ? SH.pS[1] : 0);
+    var cq = sh && SH.cMask > 0.005 ? showCScreen() : [0.5, 0.5, 0, 0];
+    u4('uScope3', cq[0], cq[1], cq[2], cq[3] * (sh ? SH.cMask : 0));
     u4('uFx', ridgeAmt, glint, glintSeed, 0);
     utex('uSpec', 0, specTexGL); utex('uWave', 1, waveTexGL); utex('uLogo', 2, logoTex);
     quadDraw();
@@ -524,7 +598,7 @@
     gl.bindTexture(gl.TEXTURE_2D, waveTexGL);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, A.waveTex);
 
-    if (!ST.hold) drawScene();
+    drawScene();
     var src = RT.scn, t;
 
     // slit scan keeps the last frames side by side in one image
@@ -599,8 +673,9 @@
     buildPalette();
     use(PR.pixel); into(RT.pix);
     u2('uRes', W, H); u1('uTime', time);
-    gl.uniform3fv(loc('uPal[0]'), palA); gl.uniform3fv(loc('uPalB[0]'), palB);
-    u4('uQ', KV.dither * 0.36, palN, 2, REV.color);
+    gl.uniform3fv(loc('uPal[0]'), palA); gl.uniform3fv(loc('uPalO[0]'), palO); gl.uniform3fv(loc('uPalB[0]'), palB);
+    // (in the Lost show the dither is lighter: its stages pull the colours apart, and every dither dot would fringe)
+    u4('uQ', KV.dither * (SH.on ? 0.14 : 0.36), palN, 2, REV.color);
     var pi = Math.round(KV.pal);
     u4('uQ2', pi === 5 ? 16 : 0, pi === 0 || pi === 5 ? 1 : 1.7, 0, 0);   // a fixed palette gets more contrast, so it uses all its colors
     var bl = KV.bend, bg = bl > 0.003 && (BND.t > 0 || bl > 0.85) ? 1 : 0, sw = BND.sw;
@@ -613,12 +688,25 @@
     utex('uSrc', 0, src.tex); utex('uTrail', 1, RT.tr[0].tex); utex('uAfter', 2, RT.af[0].tex); utex('uWave', 3, waveTexGL);
     quadDraw();
 
+    // the Lost show's picture stages, and the frame it keeps for later
+    var fin = RT.pix;
+    if (SH.on) {
+      use(PR.stage); into(RT.stg);
+      u2('uRes', W, H);
+      for (var si = 0; si < 15; si++) { var sk = 'ABCDEFGHIJKLMNO'.charAt(si); gl.uniform4fv(loc('uSh' + sk), SH['p' + sk]); }
+      gl.uniform4fv(loc('uMemP'), SH.memP); gl.uniform4fv(loc('uMemQ'), SH.memQ); gl.uniform3fv(loc('uMem[0]'), SH.memU);
+      utex('uImg', 0, RT.pix.tex); utex('uSnap', 1, RT.snap.tex);
+      quadDraw();
+      fin = RT.stg;
+      showKeep();
+    }
+
     // out to the screen
     use(PR.out); into(null);
     u2('uRes', canvas.width, canvas.height); u2('uPRes', W, H); u1('uPx', PXS);
     u4('uTv', KV.analog, time, KV.grid, KV.comp);
     u4('uTv2', (time * 0.07) % 1, 0, 0, 0);
-    utex('uPix', 0, RT.pix.tex);
+    utex('uPix', 0, fin.tex);
     quadDraw();
     framesDrawn++;
   }
@@ -653,7 +741,7 @@
     A.analyse(dt, time, T);
     showStep(dt, T);
     stepState(dt);
-    draw(dt);
+    if (!(SH.on && SH.hold)) draw(dt);         // (the show can repeat a frame: nothing new is drawn)
     if (hydraOn) hydraFrame(raw);
     if (++meterTick % 3 === 0) {
       for (var i = 0; i < 4; i++) meterBars[i].style.setProperty('--v', A.band4[i].toFixed(2));
@@ -691,122 +779,265 @@
   function revealOff() { REV.open = 2; REV.len = 0; REV.line = 0; REV.color = 1; REV.flash = 0; }
 
   /* ---------- Lost show ----------
-     A directed run of the visualizer for Lost, in step with the song's own clock. It is the
-     visualizer as it normally is, played like an instrument: section by section the show
-     changes the scene, the logo, the objects, the scope look, the palette, the size of the
-     pixels and every effect knob, and adds a few picture stages for the song's own cues (the
-     opening, dissolves to black and white, a held frame, inverted flashes). The song was
-     measured ahead of time for the Mirrorsea show (band loudness twenty times a second, each
-     bell, each off-beat bass hit); when that file is there, the bells put glints in the sky
-     and on the glass, and the bass lifts the land. Nothing here is saved: when the show stops
-     every control goes back to where it was. */
-  var LOSTSONG = { drop: 32.24, close: 296, end: 305.4 };
-  var SH = { on: false, want: LS.getItem('pixelsea.lostShow') !== 'off', data: null, loading: false, snap: null, sec: -1, bellIx: 0, offIx: 0, lastCt: -1 };
-  var BASE = { speed: 1, pixels: 3, dither: 0.5, pal: 0, analog: 0.55, grid: 0, comp: 0, bend: 0, btype: 0, ir: 0, irc: 0, mix: 0, sync: 0.5, loop: 0.3,
-               trails: 0, stutter: 0.35, rainbow: 0.5, after: 0, linger: 0.45, warp: 0, wtype: 0, feed: 0, fzoom: 0.35, fspin: 0.15, slit: 0, sdir: 0, sag: 0 };
-  // t: start (s). scene, cut (no blend), logo (0 sky, 1 sun, 2 off), scope look, shape (0 glass, 1 orbs, 2 off),
-  // k: knobs that differ from BASE, ramp: [knob, from, to] over the section, fx: per-frame extras
-  var SECT = [
-    { t: 0, scene: 4, cut: true, logo: 2, scope: 0, shape: 2, k: { speed: 0.5, pixels: 1, analog: 0.7, dither: 0.7 }, ramp: [['pixels', 1, 3]] },
-    { t: 32.24, scene: 0, cut: true, logo: 0, scope: 0, shape: 0, k: {} },
-    { t: 48.28, scene: 1, logo: 0, scope: 2, shape: 0, k: { trails: 0.2, stutter: 0.6, rainbow: 0.5 } },
-    { t: 64.25, scene: 1, logo: 0, scope: 2, shape: 0, k: { trails: 0.25, stutter: 0.6, rainbow: 0.7, bend: 0.3 } },
-    { t: 78.9, scene: 3, logo: 2, scope: 5, shape: 2, k: { speed: 0.5, slit: 0.5, pal: 1, analog: 0.7 } },
-    { t: 88.25, scene: 6, cut: true, logo: 2, scope: 0, shape: 2, k: { bend: 0.55, btype: 3, comp: 0.7 } },
-    { t: 96.25, scene: 2, cut: true, logo: 1, scope: 3, shape: 0, k: { feed: 0.35, fzoom: 0.4, fspin: 0.2 } },
-    { t: 112.25, scene: 2, logo: 1, scope: 3, shape: 0, k: { feed: 0.35, fzoom: 0.4, fspin: 0.2, mix: 0.3, sync: 0.35 } },
-    { t: 119.8, scene: 4, logo: 2, scope: 1, shape: 2, k: { speed: 0.4, pal: 2, after: 0.6, pixels: 2, analog: 0.75 },
-      fx: function (t) { ST.black = Math.max(sm(125, 128.5, t) * (1 - sm(129.5, 135, t)) * 0.9, 0); } },
-    { t: 136, scene: 4, logo: 2, scope: 1, shape: 1, k: { speed: 0.5, pal: 4, after: 0.6, linger: 0.7, pixels: 2, analog: 0.7 } },
-    { t: 144, scene: 5, logo: 2, scope: 1, shape: 1, k: { pal: 4, wtype: 0, btype: 0, analog: 0.7 }, ramp: [['warp', 0, 0.6], ['bend', 0, 0.7], ['speed', 0.6, 1.6]],
-      fx: function (t) { ST.white = sm(156.6, 158.2, t) * 0.7; } },
-    { t: 158.26, scene: 5, cut: true, logo: 0, scope: 2, shape: 0, k: { trails: 0.3, rainbow: 0.8, stutter: 0.55, analog: 0.6 }, flash: true },
-    { t: 176.25, scene: 5, logo: 0, scope: 2, shape: 0, k: { trails: 0.3, rainbow: 0.8, stutter: 0.55, mix: 0.3, sync: 0.4, analog: 0.6 } },
-    { t: 192.27, scene: 0, cut: true, logo: 1, scope: 3, shape: 0, k: { feed: 0.4, fzoom: 0.5, fspin: -0.3, comp: 0.5, bend: 0.3 },
-      fx: function () { ST.invert = !calm && A.snare.pulse > 0.75 ? 1 : 0; } },
-    { t: 206.3, scene: 3, logo: 2, scope: 0, shape: 2, k: { speed: 0.35, slit: 0.35, sdir: 3, pal: 1, analog: 0.8 },
-      fx: function (t) { ST.hold = t < 206.75; } },
-    { t: 224, scene: 4, logo: 2, scope: 0, shape: 1, k: { speed: 0.4, after: 0.5, linger: 0.7 } },
-    { t: 240, scene: 4, logo: 0, scope: 1, shape: 1, k: { wtype: 1, btype: 0 }, ramp: [['warp', 0, 0.5], ['ir', 0, 0.8], ['bend', 0, 0.5], ['speed', 0.5, 1.5]],
-      fx: function (t) { ST.white = sm(254.6, 256.2, t) * 0.7; } },
-    { t: 256.25, scene: 0, cut: true, logo: 1, scope: 2, shape: 0, k: { trails: 0.2, stutter: 0.6, analog: 0.6 }, flash: true },
-    { t: 272.25, scene: 2, logo: 1, scope: 3, shape: 0, k: { trails: 0.3, stutter: 0.6, feed: 0.3, mix: 0.3, sync: 0.3, analog: 0.6 } },
-    { t: 288.25, scene: 5, cut: true, logo: 0, scope: 2, shape: 0, k: { trails: 0.5, stutter: 0.5, rainbow: 1, bend: 0.4, analog: 0.65 } },
-    { t: 296, scene: 4, logo: 2, scope: 0, shape: 2, k: { speed: 0.3, after: 0.5, analog: 0.75 } }
-  ];
+     The Mirrorsea visualizer's Lost show, played here. show.js holds that show's plan, copied
+     as it stands: for any moment of the song it says which scene, camera shot, logo, objects,
+     scope, Hydra preset, effect levels and picture stages the show wants. This is the part
+     that plays it on the pixel grid, the same way the 3D visualizer's own showStep does:
+       scenes and show palettes   the 3D scenes' dials, drawn by this landscape (its cities too)
+       camera shots, the C, the close glass object   the same numbers, in this world
+       effect knobs               the same knobs here (warp, feedback, mixer, trails and the rest)
+       changes of colour          made to the 16 colours of the palette, so pixels stay on it
+       picture stages             the STAGE pass: whole pixels slipping, tearing, collapsing
+       Hydra presets              the same code, drawn on the pixel grid
+     The song was measured ahead of time for the Mirrorsea show (band loudness twenty times a
+     second, each bell, hat and off-beat bass hit); the same file is read here. Nothing is
+     saved: when the show stops every control goes back to where it was. */
+  var SW = window.PXShow, LOSTSONG = SW.song, SH = SW.SH;
+  (function () {
+    var init = { on: false, want: LS.getItem('pixelsea.lostShow') !== 'off', loading: false, ctLast: -1, ctAt: 0, tPrev: -1, t: 0, sec: -1,
+      hold: false, slot: -1, offHit: false, sceneCur: -1, bars: false, hydKey: '', hydUser: false,
+      cam: null, hero: null, objK: 1, heave: 1, cglow: 0, cw: 0, cScale: 1, logo: 'off', shapes: true, ridges: true, scopeLook: 0, scopeHue: null,
+      sGain: 1, cMask: 0, cRay: 0, cClear: 0, rayHero: null, bellSeed: 0, bellIx: 0, hatE: 0, hatIx: 0, ripSeed: 1,
+      snapNow: false, snapHas: -1, snapWant: -1, mem: null, memOps: null, memU: new Float32Array(30), memP: [0, 0, 0, 0], memQ: [0.5, 0.5, 0, 0], pS: [0, 0, 0, 0] };
+    for (var k in init) SH[k] = init[k];
+    'ABCDEFGHIJKLMNO'.split('').forEach(function (c) { SH['p' + c] = [0, 0, 0, 0]; });
+  })();
+  var fe = SW.fe, hsh = SW.hsh;
   function showLoad() {
-    if (SH.loading || SH.data || !window.fetch) return;
+    if (SH.loading || SH.data) return;
     SH.loading = true;
+    // (without the measurements the show still runs: its bells, hats and off-beat hits are just silent)
+    function bare() { var z = new Uint8Array(2), env = {}; ['kick', 'body', 'growl', 'bell', 'air'].forEach(function (k) { env[k] = z; }); SH.data = { rate: 20, env: env, off: [], bells: [], hats: [], bare: true }; }
+    if (!window.fetch) { bare(); return; }
     fetch('../visualizer/media/lost.show.json').then(function (r) { return r.ok ? r.json() : Promise.reject(); }).then(function (d) {
       var env = {};
       function dec(b) { var bin = atob(b), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
       for (var k in d.env) env[k] = dec(d.env[k]);
-      SH.data = { rate: d.rate, env: env, off: d.offbeat || [], bells: d.bells || [] };
-    }).catch(function () {});
+      SH.data = { rate: d.rate, env: env, off: d.offbeat || [], bells: d.bells || [], hats: d.hats || [] };
+    }).catch(bare);
   }
-  function fe(name, t) {                              // a band's measured level at song time t, 0 to 1
-    var a = SH.data.env[name], x = clamp(t * SH.data.rate, 0, a.length - 1.001), i = Math.floor(x);
-    return (a[i] + (a[i + 1] - a[i]) * (x - i)) / 255;
+  function showScene(i, secs) {                       // secs = 0 cuts, otherwise the scenes blend over that long
+    if (SH.sceneCur === i) return;
+    SH.sceneCur = i;
+    Pfrom = P.slice(); Pto = (typeof i === 'string' ? SW.SPAL[i] : SW.SCENES[i]).slice();   // a show palette, or one of the 3D scenes
+    if (secs > 0) { blend = 0; blendDur = secs; } else { P = Pto.slice(); blend = 1; }
   }
-  function showStart() {
-    SH.on = true; SH.sec = -1; SH.lastCt = -1;
-    SH.snap = { knobs: knobValues(), logo: TG.logo.v, scope: TG.scope.v, shape: TG.shape.v, scene: sceneIx };
-    showLoad();
+  function showHydra(h) {                             // null, or [preset number, where]. Here Hydra draws on the screen only
+    if (h && h[1] === 'objects') h = null;            // (on the objects, their own faces flash with the spectrum instead)
+    var key = h ? String(h[0]) : '';
+    if (key === SH.hydKey || !hydra) return;
+    SH.hydKey = key;
+    if (h) { try { hydra.eval(SW.HYDRA[h[0]][1]); } catch (e) { h = null; } }
+    hydraOn = !!h;
+    hydraCv.classList.toggle('on', hydraOn);
   }
-  function showStop() {
-    if (!SH.on) return;
-    SH.on = false;
-    var s = SH.snap; SH.snap = null;
-    ST.black = 0; ST.white = 0; ST.invert = 0; ST.hold = false;
+  function showBegin() {
+    SH.on = true;
+    SH.tPrev = -1; SH.sec = -1; SH.sceneCur = -1; SH.cam = null; SH.heave = 1; SH.scopeHue = null;
+    SH.bellE = 0; SH.bellIx = 0; SH.burstE = 0; SH.hatE = 0; SH.hatIx = 0; SH.snapHas = -1; SH.mem = null; SH.memOps = null; SH.memP[0] = 0;
+    SH.hydUser = hydraOn; SH.hydKey = hydraOn ? 'user' : '';
+    loadHydra(function () {});
+    document.body.classList.add('showing');
+  }
+  function showEnd() {
+    window.sv = null; window.sz = 0;
+    SH.on = false; SH.hold = false; SH.bars = false; SH.cam = null; SH.hero = null; SH.heave = 1; SH.memP[0] = 0;
+    for (var id in KN) KV[id] = KN[id].v;             // every effect back to its knob
+    gradeReset();
+    barsOn = !!SCENES[sceneIx].bars; fromBars = false;
+    Pfrom = P.slice(); Pto = flat(SCENES[sceneIx]); blend = 0; blendDur = 3;
+    if (hydra) { if (SH.hydUser) hydraRun($('hydraCode').value); else if (hydraOn) hydraStop(); }
     if (!VISIT || !V.started || V.done) revealOff();
-    if (s) {
-      for (var id in s.knobs) if (id !== 'scene') knobSet(id, s.knobs[id], false);
-      TG.logo.set(s.logo, false); TG.scope.set(s.scope, false); TG.shape.set(s.shape, false);
-      fromBars = barsOn; setScene(s.scene, false);
-    }
+    document.body.classList.remove('showing');
   }
-  function showEnter(i, seeking) {
-    var s = SECT[i];
-    SH.sec = i;
-    ST.black = 0; ST.white = 0; ST.invert = 0; ST.hold = false;
-    for (var id in BASE) knobSet(id, s.k[id] !== undefined ? s.k[id] : BASE[id], false);
-    TG.logo.set(s.logo, false); TG.scope.set(s.scope, false); TG.shape.set(s.shape, false);
-    if (s.scene !== sceneIx) { fromBars = barsOn; setScene(s.scene, !!s.cut || seeking, 4); }
-    if (s.flash && !seeking) REV.flash = calm ? 0.25 : 0.8;
-  }
+  var SLIT_MAP = [2, 1, 3, 4];                        // the 3D visualizer's Across, Up, Out, Bright
+  var LOOK_MAP = [1, 5, 5, 3, 1, 4, 2, 2, 4, 4, 1, 3];   // its scope looks, as the nearest of the looks here
   function showStep(dt, T) {
-    var lost = A.isLost();
-    if (SH.want && lost && !SH.on) showStart();
-    else if (SH.on && (!lost || !SH.want)) showStop();
+    var act = SH.want && A.isLost() && (!VISIT || V.started);
+    if (act && !SH.data) { showLoad(); act = !!SH.data; }
+    if (act !== SH.on) { if (act) showBegin(); else showEnd(); }
     if (VISIT) visitStep(T);
     if (!SH.on) { if (REV.flash > 0 && !VISIT) REV.flash = 0; return; }
-    var ct = A.audioEl.currentTime, i = 0;
-    while (i + 1 < SECT.length && ct >= SECT[i + 1].t) i++;
-    var seeking = Math.abs(ct - SH.lastCt) > 1.5;
-    if (i !== SH.sec) showEnter(i, seeking && SH.lastCt >= 0);
-    var s = SECT[i], end = i + 1 < SECT.length ? SECT[i + 1].t : LOSTSONG.end, p = clamp((ct - s.t) / (end - s.t), 0, 1);
-    if (s.ramp) s.ramp.forEach(function (r) { knobSet(r[0], r[1] + (r[2] - r[1]) * p * p, false); });
-    if (s.fx) s.fx(ct, p);
-    // the opening and the closing; a section's own flash fades the same way
-    var fl = REV.flash;
-    if (ct < LOSTSONG.drop + 4 || ct >= LOSTSONG.close) revealStep(ct, LOSTSONG, VISIT ? V.lineT(T) : ct);
-    else { revealOff(); REV.flash = fl * Math.exp(-dt * 2.4); if (REV.flash < 0.01) REV.flash = 0; }
-    // the measured song: bells glint, off-beat bass and the low end lift the land
-    if (SH.data) {
-      var d = SH.data;
-      if (seeking) { SH.bellIx = 0; while (SH.bellIx < d.bells.length && d.bells[SH.bellIx][0] < ct) SH.bellIx++; SH.offIx = 0; while (SH.offIx < d.off.length && d.off[SH.offIx] < ct) SH.offIx++; }
-      while (SH.bellIx < d.bells.length && d.bells[SH.bellIx][0] <= ct) { glint = Math.max(glint, 0.5 + 0.5 * (d.bells[SH.bellIx][2] || 1)); glintSeed++; SH.bellIx++; }
-      while (SH.offIx < d.off.length && d.off[SH.offIx] <= ct) { heave = Math.max(heave, 0.8); SH.offIx++; }
-      heave = Math.max(heave, 0.5 * fe('body', ct) * fe('kick', ct));
+    // the song's clock, smoothed between its updates, less the time the sound takes to come out
+    var el = A.audioEl, ct = el.currentTime, now = T * 1000, s = SH, k2;
+    if (ct !== s.ctLast) { s.ctLast = ct; s.ctAt = now; }
+    var lat = A.ctx ? (A.ctx.outputLatency || A.ctx.baseLatency || 0) : 0;
+    var t = ct + (el.paused ? 0 : Math.min(0.1, (now - s.ctAt) / 1000)) - lat;
+    var t0 = s.tPrev, jump = t0 < 0 || t < t0 - 0.05 || t > t0 + 0.6;
+    s.tPrev = t; s.t = t;
+    var g = fe('growl', t), ai = fe('air', t);        // the bass growl and the air (hats, risers), 0 to 1
+    var q = SW.plan(t, g, ai, s);
+    if (s.dbg) for (k2 in s.dbg) q[k2] = s.dbg[k2];   // for testing: hold any part of the plan
+    s.sec = q.sec;
+    if (q.rev) revealStep(t, LOSTSONG, VISIT ? V.lineT(T) : t); else revealOff();
+    // ---- work the visualizer's own controls ----
+    var first = s.sceneCur === -1 || jump;            // a start or a seek cuts straight there
+    showScene(q.scene, first ? 0 : q.cut);
+    s.bars = !!q.bars; barsOn = s.bars;
+    s.logo = q.logo; s.cw = q.logo === 'glass3d' || q.logo === 'prismatic' ? 1 : q.logo === 'orb' ? 2 : 0;
+    s.shapes = !!q.shapes; s.ridges = !!q.ridges;
+    s.scopeLook = q.scope === 'off' ? 0 : (LOOK_MAP[q.look] || 1);
+    showHydra(q.hyd);
+    KV.analog = 0.55 * q.analog; KV.speed = q.speed;
+    // the off-beat bass hits work the damage (the straight kick still drives the rings and objects)
+    s.offHit = !jump && SW.anyIn(s.data.off, t0, t);
+    s.burstE = s.offHit ? 1 : s.burstE * Math.exp(-dt * 9);
+    KV.bend = calm ? 0 : Math.min(1, q.bend + (q.burst || 0) * s.burstE); KV.btype = q.btype < 6 ? q.btype + 1 : 0; KV.ir = q.ir; KV.irc = q.irc;
+    KV.mix = q.mix; KV.sync = q.dirt; KV.loop = q.loop;
+    KV.trails = q.trails; KV.stutter = q.stut; KV.rainbow = q.hue; KV.after = q.after; KV.linger = q.linger;
+    KV.warp = calm ? 0 : q.warp; KV.wtype = q.wtype; KV.feed = q.feed; KV.fzoom = q.fzoom; KV.fspin = q.fspin; KV.slit = q.slit; KV.sdir = SLIT_MAP[q.sdir] || 0;
+    KV.sag = q.sag; KV.comp = q.comp;
+    // the bells: each one is a glint on the glass, in a new place
+    var bl = s.data.bells, hit = 0;
+    if (jump) { s.bellIx = 0; while (s.bellIx < bl.length && bl[s.bellIx][0] <= t) s.bellIx++; }
+    while (s.bellIx < bl.length && bl[s.bellIx][0] <= t) { hit = Math.max(hit, 0.4 + 0.6 * bl[s.bellIx][1]); s.bellIx++; }
+    if (hit > 0) { s.bellE = Math.max(s.bellE, hit); s.bellSeed += 1; }
+    s.bellE *= Math.exp(-dt * 4.5);
+    // the hats: each one a short flick (the plan decides what it moves)
+    var hl = s.data.hats, hh = 0;
+    if (jump) { s.hatIx = 0; while (s.hatIx < hl.length && hl[s.hatIx][0] <= t) s.hatIx++; }
+    while (s.hatIx < hl.length && hl[s.hatIx][0] <= t) { hh = Math.max(hh, hl[s.hatIx][1]); s.hatIx++; }
+    s.hatE = Math.max(s.hatE * Math.exp(-dt * 11), hh);
+    if (hh > 0 && q.hatGlint) { s.bellE = Math.max(s.bellE, q.hatGlint * hh); s.bellSeed += 1; }
+    glint = Math.min(0.9, 0.35 * (q.bell || 0) * s.bellE); glintSeed = s.bellSeed;
+    // the camera: a new shot cuts, or eases over camT seconds
+    if (!q.cam) s.cam = null;
+    else if (!s.cam || first || !(q.camT > 0)) s.cam = q.cam;
+    else { var ck = 1 - Math.exp(-dt * 3 / q.camT), c2 = {}; for (k2 in q.cam) c2[k2] = s.cam[k2] + (q.cam[k2] - s.cam[k2]) * ck; s.cam = c2; }
+    s.cglow = q.cglow || 0;
+    s.cRay = (q.rays || 0) + (q.bellRays || 0) * s.bellE; s.cClear = q.cclear || 0; s.rayHero = q.raysAt === 'hero' && q.hero ? q.hero : null;
+    s.hero = q.hero || null;
+    s.objK = first ? (q.objs == null ? 1 : q.objs) : s.objK + ((q.objs == null ? 1 : q.objs) - s.objK) * Math.min(1, dt * 1.6);
+    window.sz = q.hz || 0; window.sv = q.hv || null;  // for the show's own Hydra code
+    if (q.hv && q.hv.edge) { window.sv = {}; for (k2 in q.hv) window.sv[k2] = q.hv[k2]; window.sv.edge = q.hv.edge * 0.2; }   // (on pixel art every pixel has an edge: far less of the edge light)
+    s.heave = q.heave || 1; s.scopeHue = q.scopeHue == null ? null : q.scopeHue;
+    s.pS = q.scope === 'full' ? [1, -0.2, q.sthick || 0, 0] : q.cover ? [q.cover[0], q.cover[1], q.sthick || 0, 0] : [0, 0, q.sthick || 0, 0];
+    s.sGain = q.sgain || 1; s.cMask = q.cmask || 0; s.cScale = q.cscale || 1;
+    // changes of colour go to the palette
+    var hb = calm ? 0 : s.burstE;
+    GR.colz = q.colz; GR.pal = q.pal; GR.desat = q.desat; GR.tint = q.tint; GR.bright = q.bright;
+    GR.cyc = q.cyc || 0; GR.sol = Math.min(1, (q.sol || 0) + (q.hitSol || 0) * hb); GR.flip = Math.min(1, (q.flip || 0) + (q.hitFlip || 0) * hb);
+    GR.inv = Math.min(1, (q.inv || 0) + (hb > 0.5 ? q.hitInv || 0 : 0)); GR.sat = q.sat || 0; GR.con = q.con || 0; GR.blk = q.blk || 0; GR.mfade = q.mfade;
+    // the last finished frame before a cut, for what follows to be burned over or rolled in behind
+    if (q.snap != null && t < q.snap) { s.snapWant = q.snap; s.snapNow = true; }
+    var has = q.snap != null && s.snapHas === q.snap && t >= q.snap && !calm;
+    if (s.offHit) s.ripSeed = (s.ripSeed + 1.618) % 97;   // each off-beat hit tears a different three strips
+    // the picture stages (the same numbers the 3D show hands its own last pass)
+    var cs = s.cRay > 0.005 || s.cClear > 0.005 ? showCScreen() : [0.5, 0.5, 0, 0], cx = cs[0], cy = cs[1], cr = cs[2], vis = cs[3];
+    if (s.rayHero && s.cRay > 0.005) {                // the rays come out of the close glass object instead
+      var hp = showProject(s.rayHero.x - CU[0], s.rayHero.y - CU[1], s.rayHero.z);
+      if (hp) { cx = hp[0]; cy = hp[1]; cr = s.rayHero.r * hp[2]; vis = 1; } else vis = 0;
     }
-    SH.lastCt = ct;
+    s.pA = [q.blur * 4 + q.pix * 0.35, 0, 0, q.chroma + (calm ? 0 : (q.hatChroma || 0) * s.hatE)];
+    s.pB = [q.snow, 0, q.tunnel, q.flash]; s.pC = [0, 0, 0, q.scan]; s.pD = [time, q.vshift, 0, 0];
+    s.pE = [0, 0, q.bleed || 0, calm ? 0 : (q.track || 0)];
+    s.pF = [q.intf || 0, 0, q.drift || 0, 0];
+    s.pG = [0, q.glow || 0, 0, q.smear || 0];
+    s.pH = [q.xband || 0, calm ? 0 : (q.wow || 0), calm ? 0 : (q.brk || 0), vis * s.cRay];
+    s.pI = q.zone ? [q.zone[0], q.zone[1], q.zone[2] || 0.04, 1] : [0, 0, 0, 0];
+    s.pJ = [cx, cy, cr, vis * s.cClear];
+    s.pK = [has ? (q.burn || 0) : 0, has && q.wipe ? 1 : 0, q.burnHue || 0, q.burnHard ? 1 : 0];
+    s.pL = [calm ? 0 : Math.min(1.5, (q.rip || 0) + (q.hitRip || 0) * hb), q.ripSeed != null ? q.ripSeed : s.ripSeed, 0, calm ? 0 : (q.hskew || 0)];
+    s.pM = [q.split || 0, q.splitA || 0, calm ? 0 : (q.collapse || 0), q.echo || 0];
+    s.pN = [q.echoN || 0, q.echoD || 0.05, has && q.under === 1 ? 1 : 0, has && q.under === 2 ? 1 : 0];
+    s.pO = [q.wide ? 1 : 0, calm ? 0 : (q.sparks || 0), q.glint || 0, calm ? 0 : (q.squeeze || 0)];
+    showMem(q.mem, q.hero, t, dt, jump);
+    if (s.memP[0] > 0 && q.under === 2) s.pN[3] = 1;   // (what tears shows a kept moment too)
+    if (jump) s.snapHas = -1;
+    // frames repeated at a sixteenth note: draw only the first frame of each slot
+    var hold = q.hold;
+    if (q.repeat > 0) { var sl = Math.floor(t / q.repeat); hold = sl === s.slot; s.slot = sl; } else s.slot = -1;
+    s.hold = !!hold && framesDrawn > 0;
+  }
+  /* The tape recorded over itself. The screen is ten bands of uneven height. A band can stop
+     showing the picture and show instead what was there at some earlier moment (the kept frame,
+     which is recorded a band at a time); each off-beat bass hit makes more of them stick, knocks
+     the stuck ones sideways, and sometimes records a stuck band over again, slip and all. They
+     let go after a while, each at its own speed. The plan says how hard all of this goes. */
+  var MEMTOP = [0.07, 0.15, 0.24, 0.31, 0.43, 0.5, 0.61, 0.72, 0.84, 1.0];
+  function showMem(m, hero, t, dt, jump) {
+    var s = SH, i, b, n, k, need, got = 0;
+    if (!m || calm) { s.mem = null; s.memOps = null; s.memP[0] = 0; return; }
+    if (!s.mem || jump) {
+      s.mem = { b: [], seed: 7 };
+      for (i = 0; i < 10; i++) s.mem.b.push({ a: 0, rest: 0, kick: 0, until: 0, rec: 0, fade: 0.1 });
+      s.memOps = ['all'];                             // begin with the whole of this frame
+    }
+    var M = s.mem, ops = s.memOps || (s.memOps = []);
+    function rnd() { M.seed = (M.seed * 1.618 + 0.731) % 97; return hsh(M.seed); }
+    function stick(b, i, hold) { b.rec = 1; ops.push(i); b.until = t + hold; b.rest = (rnd() - 0.5) * (m.slip || 0); b.kick = 0; b.fade = 0.04 + 0.5 * rnd() * rnd(); }
+    for (i = 0; i < 10; i++) { b = M.b[i]; if (b.rec) { b.rec = 0; b.a = 1; } if (b.a > 0.5) got++; }   // (what was asked for last frame is on the tape now)
+    if (s.offHit || m.hit) {
+      n = m.stick || 0; n = Math.floor(n) + (rnd() < n - Math.floor(n) ? 1 : 0);
+      for (k = 0; k < n; k++) {
+        i = Math.floor(rnd() * 10) % 10; b = M.b[i];
+        if (b.a < 0.5 && !b.rec) { stick(b, i, m.hold[0] + rnd() * (m.hold[1] - m.hold[0])); got++; }
+        else if (b.a >= 0.5 && rnd() < (m.regen || 0)) ops.push(i);
+      }
+      for (i = 0; i < 10; i++) {
+        b = M.b[i];
+        if (b.a > 0.5) { b.kick = (rnd() - 0.5) * 2 * (m.jolt || 0); if (rnd() < 0.3) b.rest += (rnd() - 0.5) * (m.slip || 0); }
+      }
+    }
+    need = Math.round((m.all || 0) * 10);             // at least this many are stuck, come what may
+    for (k = 0; k < 10 && got < need; k++) {
+      i = (k * 7 + 3) % 10; b = M.b[i];
+      if (b.a < 0.5 && !b.rec) { stick(b, i, 1 + 2 * rnd()); got++; }
+    }
+    for (i = 0; i < 10; i++) {
+      b = M.b[i];
+      if (b.a > 0 && !b.rec && t > b.until && (got > need || b.a < 0.999)) { if (b.a > 0.999) got--; b.a = Math.max(0, b.a - dt / b.fade); }
+      b.kick *= Math.exp(-dt * 10);
+      s.memU[i * 3] = MEMTOP[i]; s.memU[i * 3 + 1] = b.a; s.memU[i * 3 + 2] = b.rest + b.kick;
+    }
+    s.memP = [1, m.flat || 0, m.hue || 0, 0];
+    s.memQ = [0.5, 0.5, 0, 0];
+    if (m.spare && hero) {                            // the glass stays clear of it
+      var pr = showProject(hero.x - CU[0], hero.y - CU[1], hero.z);
+      if (pr) s.memQ = [pr[0], pr[1], hero.r * pr[2] * (m.spareR || 1), m.spare];
+    } else if (m.spareC > 0) { var cs = showCScreen(); if (cs[3] > 0) s.memQ = [cs[0], cs[1], cs[2] * 1.25, m.spareC]; }
+  }
+  function showKeep() {                               // straight after a finished frame is drawn: keep it, or the bands of it that were asked for
+    var s = SH, ops = s.memOps, i, y0, y1;
+    if (!(s.snapNow || (ops && ops.length))) return;
+    use(PR.copy); into(RT.snap);
+    u2('uRes', W, H); u2('uOff', 0, 0); utex('uSrc', 0, RT.stg.tex);
+    if (s.snapNow || (ops && ops[0] === 'all')) { quadDraw(); s.snapHas = s.snapNow ? s.snapWant : -1; }
+    else {
+      gl.enable(gl.SCISSOR_TEST);
+      for (i = 0; i < ops.length; i++) {
+        y0 = ops[i] ? Math.round(MEMTOP[ops[i] - 1] * H) : 0; y1 = Math.round(MEMTOP[ops[i]] * H);
+        gl.scissor(0, y0, W, Math.max(1, y1 - y0)); quadDraw();
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      s.snapHas = -1;
+    }
+    s.snapNow = false; if (ops) ops.length = 0;
+  }
+  function camBasis() {                               // the camera's forward, right and up, from its yaw, pitch and roll
+    var cyw = Math.cos(CU[3]), syw = Math.sin(CU[3]), cp = Math.cos(CU[4]), sp = Math.sin(CU[4]);
+    var fx = syw * cp, fy = sp, fz = cyw * cp, rl = Math.sqrt(fz * fz + fx * fx) || 1, rx = fz / rl, rz = -fx / rl;
+    var ux = fy * rz, uy = fz * rx - fx * rz, uz = -fy * rx;
+    var cr2 = Math.cos(CU[2]), sr2 = Math.sin(CU[2]);
+    var r2x = rx * cr2 + ux * sr2, r2y = uy * sr2, r2z = rz * cr2 + uz * sr2;
+    return [fx, fy, fz, r2x, r2y, r2z, fy * r2z - fz * r2y, fz * r2x - fx * r2z, fx * r2y - fy * r2x];
+  }
+  function showProject(vx, vy, vz) {                  // a point (given from the camera, along the world's axes) on the screen: x, y, and the screen heights one unit is there
+    var b = camBasis(), zz = vx * b[0] + vy * b[1] + vz * b[2];
+    if (zz < 0.6) return null;
+    return [0.5 + (vx * b[3] + vy * b[4] + vz * b[5]) / zz * CU[5] / (2 * CU[6]), 0.5 + (vx * b[6] + vy * b[7] + vz * b[8]) / zz * CU[5] / 2, CU[5] / 2 / zz];
+  }
+  function showCScreen() {                            // the C on the screen: x, y, half its height (in screen heights), 1 if it is in front of us
+    if (!(CU[7] > 0)) return [0.5, 0.5, 0, 0];
+    var p = showProject(-CU[0], CU[8] - CU[1], CU[9]);
+    return p && p[2] * 2 / CU[5] < 1 / 1.5 ? [p[0], p[1], 4 * SH.cScale * p[2], 1] : [0.5, 0.5, 0, 0];
   }
   $('showBtn').textContent = 'Lost show: ' + (SH.want ? 'On' : 'Off');
   function showToggle() {
     SH.want = !SH.want; LS.setItem('pixelsea.lostShow', SH.want ? 'on' : 'off');
     $('showBtn').textContent = 'Lost show: ' + (SH.want ? 'On' : 'Off');
     $('vShow').textContent = 'Show: ' + (SH.want ? 'On' : 'Off'); $('vShow').setAttribute('aria-pressed', String(SH.want));
-    setStatus(SH.want ? 'Lost show on: it plays whenever Lost does.' : 'Lost show off: the knobs are yours.');
+    setStatus(SH.want ? 'Lost show on: it plays whenever Lost does.' : 'Lost show off: Lost plays with your own settings.');
   }
   $('showBtn').addEventListener('click', showToggle);
   $('vShow').addEventListener('click', showToggle);
@@ -978,7 +1209,7 @@
       'source   ' + src,
       'tempo    ' + (A.isLive && bt.locked ? (60 / bt.P).toFixed(1) + ' BPM (locked, ' + bt.conf.toFixed(2) + ')' : 'not locked'),
       'kicks    ' + (A.usingKickMap() ? 'mapped ahead of time (' + A.kickTimes().length + ')' : 'heard live') + ', ' + A.kick.count + ' so far',
-      'show     ' + (SH.on ? 'Lost show, section ' + (SH.sec + 1) + ' of ' + SECT.length + (SH.data ? '' : ' (no song measurements)') : 'off'),
+      'show     ' + (SH.on ? 'Lost show (the Mirrorsea show, build ' + SW.build + '), section ' + SH.sec + ' of 17, ' + SH.t.toFixed(1) + ' s' + (SH.data && SH.data.bare ? ' (no song measurements)' : '') : 'off'),
       'graphics ' + (gpuName || 'unknown') + (softGpu ? ' (drawn on the processor: slow)' : '')
     ].join('\n');
   }
@@ -1099,8 +1330,21 @@
     window.b0 = A.band4[0]; window.b1 = A.band4[1]; window.b2 = A.band4[2]; window.b3 = A.band4[3];
     window.fft = A.spec;
     try { if (A.bt.locked) hydra.synth.bpm = 60 / A.bt.P; } catch (e) {}
-    try { s0Ctx.drawImage(canvas, 0, 0, W, H); } catch (e) {}
+    hydraSource();
     try { hydra.tick(Math.min(100, raw * 1000)); } catch (e) { hydraSay(String(e.message || e), true); }
+  }
+  // Hydra's source s0 is the pixel picture itself (before the Analog TV), pixel for pixel
+  var s0Buf = null, s0Img = null;
+  function hydraSource() {
+    try {
+      if (!s0Buf || s0Buf.length !== W * H * 4) { s0Buf = new Uint8Array(W * H * 4); s0Img = s0Ctx.createImageData(W, H); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, (SH.on ? RT.stg : RT.pix).fbo);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, s0Buf);
+      var d = s0Img.data, row = W * 4;
+      for (var y = 0; y < H; y++) d.set(s0Buf.subarray((H - 1 - y) * row, (H - y) * row), y * row);   // (the top row first)
+      for (var a = 3; a < d.length; a += 4) d[a] = 255;
+      s0Ctx.putImageData(s0Img, 0, 0);
+    } catch (e) {}
   }
   function hydraPanel(on) { $('hydraPanel').hidden = !on; if (on) $('presetPanel').hidden = true; }
   $('hydraBtn').addEventListener('click', function () { hydraPanel($('hydraPanel').hidden); });
@@ -1155,7 +1399,7 @@
      take a second or more each. Building them one at a time with a pause between lets the
      bar move and keeps the page responsive, instead of freezing on the first frame. */
   var BUILD = [['scene', SH_SRC.SCENE, 'The landscape'], ['bars', SH_SRC.BARS, 'Color bars'], ['synth', SH_SRC.SYNTH, 'Video synth'], ['mixer', SH_SRC.MIXER, 'Mixer'],
-               ['trail', SH_SRC.TRAIL, 'Trails'], ['after', SH_SRC.AFTER, 'Afterimage'], ['pixel', SH_SRC.PIXEL, 'Palette and dither'], ['out', SH_SRC.OUT, 'Analog TV'], ['copy', SH_SRC.COPY, 'Frame memory']];
+               ['trail', SH_SRC.TRAIL, 'Trails'], ['after', SH_SRC.AFTER, 'Afterimage'], ['pixel', SH_SRC.PIXEL, 'Palette and dither'], ['stage', SH_SRC.STAGE, 'Show stages'], ['out', SH_SRC.OUT, 'Analog TV'], ['copy', SH_SRC.COPY, 'Frame memory']];
   function loaderSet(f, step) {
     $('ldFill').style.width = Math.round(f * 100) + '%'; $('ldStep').textContent = step;
     $('loader').setAttribute('aria-valuenow', String(Math.round(f * 100)));
@@ -1183,7 +1427,7 @@
   if (VISIT) visitInit();
   window.__viz = {
     ready: false, setScene: function (i, inst) { fromBars = barsOn; setScene(i, inst); }, freeze: function (v) { frozen = v; }, count: SCENES.length,
-    knob: knobSet, knobs: knobValues, toggle: function (k, v) { TG[k].set(v, false); }, audio: A, show: SH,
+    knob: knobSet, knobs: knobValues, live: function () { return KV; }, grade: GR, toggle: function (k, v) { TG[k].set(v, false); }, audio: A, show: SH,
     state: function () { return { W: W, H: H, px: PXS, fps: fps, frames: framesDrawn, scene: sceneIx, time: time, rev: REV, stage: ST, perfPx: perfPx }; }
   };
   build(0);

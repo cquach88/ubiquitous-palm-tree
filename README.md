@@ -251,9 +251,14 @@ rule changes.
 drawn on a small grid of virtual pixels in a 16 color palette:
 https://cquach88.github.io/ubiquitous-palm-tree/pixel/
 
-- **No build step.** Four plain files: `index.html` (page and styles), `shaders.js` (the
-  picture), `audio.js` (listening: spectrum, kick, snare, hat, tempo), `app.js` (everything
-  else). Serve the folder and open it.
+- **No build step.** Five plain files: `index.html` (page and styles), `shaders.js` (the
+  picture), `audio.js` (listening: spectrum, kick, snare, hat, tempo), `show.js` (the Lost
+  show's plan), `app.js` (everything else). Serve the folder and open it.
+- **The Lost show is the Mirrorsea show.** `show.js` is a copy of the 3D visualizer's show
+  plan (every cut up to the current one), unchanged; `app.js` plays that plan on the pixel
+  grid. To pick up a newer cut:
+  `git show origin/claude/inspiring-ritchie-6txz4w:visualizer/index.html > /tmp/mirrorsea.html`
+  then `python3 tools/gen_pixel_show.py /tmp/mirrorsea.html pixel/show.js`.
 - **Music sources:** microphone, computer audio, a song file, a built-in chip tune, and
   Lost (loaded from the Mirrorsea visualizer's `media/` folder on the website, along with
   its kick map, show measurements and Hydra).

@@ -89,6 +89,7 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 18px; background: var
 .kval { font-size: 10px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .knob.mini .kdial { width: 34px; height: 34px; }
 .knob.mini .kval { display: none; }
+body.showing #knobs .kdial { opacity: 0.45; }
 body:not(.more) #knobs, body:not(.more) #moreRow > :not(#moreBtn):not(#nextBtn):not(#fullBtn):not(#hideBtn) { display: none; }
 
 .meta { color: var(--muted); font-size: 12px; min-height: 16px; overflow-wrap: anywhere; }
@@ -280,6 +281,7 @@ Ctrl+Enter runs. Keys 1 to 9 pick a preset; 0 turns Hydra off; ` shows or hides 
 </div>
 <script src="shaders.js"></script>
 <script src="audio.js"></script>
+<script src="show.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
