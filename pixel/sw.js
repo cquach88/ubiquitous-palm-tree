@@ -1,7 +1,7 @@
 // Offline support for the installed app. Files are checked with the server on every load
 // (so updates show up right away) and served from this cache when offline.
-const CACHE = 'pixelsea-v2';
-const CORE = ['./', './index.html', './shaders.js', './audio.js', './app.js', './manifest.webmanifest', './icon.svg', './logo.png'];
+const CACHE = 'pixelsea-v3';
+const CORE = ['./', './index.html', './shaders.js', './audio.js', './show.js', './app.js', './manifest.webmanifest', './icon.svg', './logo.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
